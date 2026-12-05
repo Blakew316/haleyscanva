@@ -1,9 +1,11 @@
 import * as fabric from 'fabric';
 import { SHAPES } from './data.js';
+import { patternTile, patternCss } from './patterns.js';
 
 const ACCENT = '#8e6fe0';
-const PROPS = ['id', 'name', 'locked', 'isBg', 'fx', 'radius'];
+const PROPS = ['id', 'name', 'locked', 'isBg', 'fx', 'radius', 'mask', 'effect', 'fillSpec'];
 const uid = () => Math.random().toString(36).slice(2, 10);
+const coarse = () => matchMedia('(pointer: coarse)').matches;
 
 Object.assign(fabric.InteractiveFabricObject.ownDefaults, {
   cornerStyle: 'circle',
@@ -11,13 +13,16 @@ Object.assign(fabric.InteractiveFabricObject.ownDefaults, {
   cornerStrokeColor: ACCENT,
   borderColor: ACCENT,
   cornerSize: 11,
+  touchCornerSize: 30,
   transparentCorners: false,
   borderScaleFactor: 1.5,
   strokeUniform: true,
 });
 
-export function toFill(f) {
-  if (!f || typeof f === 'string') return f;
+// A fill is a colour string, a gradient { g: [colours], a: angle } or a pattern { p: kind, c: [paper, ink] }.
+export function toFill(f, tile = 120) {
+  if (!f || typeof f === 'string' || f instanceof fabric.Gradient || f instanceof fabric.Pattern) return f;
+  if (f.p) return new fabric.Pattern({ source: patternTile(f.p, f.c, tile), repeat: 'repeat' });
   const r = (f.a * Math.PI) / 180;
   const cx = Math.cos(r) / 2;
   const cy = Math.sin(r) / 2;
@@ -32,40 +37,62 @@ export function toFill(f) {
 export function fillCss(f) {
   if (!f) return 'transparent';
   if (typeof f === 'string') return f;
+  if (f.p) return patternCss(f);
   if (f.g) return `linear-gradient(${f.a + 90}deg, ${f.g.join(', ')})`;
   if (f.colorStops) {
     const { x1, y1, x2, y2 } = f.coords;
     const a = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI + 90;
     return `linear-gradient(${a}deg, ${[...f.colorStops].sort((p, q) => p.offset - q.offset).map((s) => s.color).join(', ')})`;
   }
-  return 'transparent';
+  return '#ddd';
 }
 
+/** The plain description of a fill, so the interface can show what is selected. */
+export function fillSpecOf(o) {
+  const f = o?.fill;
+  if (!f || typeof f === 'string') return f || null;
+  if (o.fillSpec) return o.fillSpec;
+  if (f.colorStops) {
+    const { x1, y1, x2, y2 } = f.coords;
+    return { g: [...f.colorStops].sort((p, q) => p.offset - q.offset).map((s) => s.color), a: Math.round((Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI) };
+  }
+  return null;
+}
+
+const shapeDef = (id) => SHAPES.find((s) => s.id === id) || SHAPES[0];
+const dashFor = (style, w) => (style === 'dashed' ? [w * 3, w * 2.2] : style === 'dotted' ? [0.01, w * 2.2] : null);
+
 function makeShape(shapeId, { x = 0, y = 0, w = 200, h = 200, fill = ACCENT, opacity = 1 } = {}) {
-  const def = SHAPES.find((s) => s.id === shapeId) || SHAPES[0];
+  const def = shapeDef(shapeId);
   const base = { left: x, top: y, fill: toFill(fill), opacity, name: def.name, strokeWidth: 0 };
-  if (def.kind === 'rect') return new fabric.Rect({ ...base, width: w, height: h, rx: def.rx ? (def.rx / 100) * Math.min(w, h) : 0, ry: def.rx ? (def.rx / 100) * Math.min(w, h) : 0 });
+  if (typeof fill === 'object') base.fillSpec = fill;
+  if (def.kind === 'rect') { const r = ((def.rx || 0) / 100) * Math.min(w, h); return new fabric.Rect({ ...base, width: w, height: h, rx: r, ry: r }); }
   if (def.kind === 'ellipse') return new fabric.Ellipse({ ...base, rx: w / 2, ry: h / 2 });
-  if (def.kind === 'line') return new fabric.Rect({ ...base, width: w, height: Math.max(4, Math.round(w / 60)), rx: 3, ry: 3 });
+  if (def.kind === 'line') {
+    const sw = Math.max(4, Math.round(w / 50));
+    return new fabric.Line([0, 0, w, 0], { left: x, top: y, stroke: typeof fill === 'string' ? fill : ACCENT, strokeWidth: sw, strokeLineCap: 'round', strokeDashArray: dashFor(def.dash, sw), fill: null, opacity, name: def.name, padding: 8 });
+  }
   const p = new fabric.Path(def.d, base);
   p.set({ scaleX: w / p.width, scaleY: h / p.height });
   return p;
 }
 
 function makeText(s, x, y, w) {
-  return new fabric.Textbox(s.text, {
+  const t = new fabric.Textbox(s.text, {
     left: x, top: y, width: w,
     fontSize: s.size, fontFamily: s.font || 'system-ui', fontWeight: s.weight || '400',
     fontStyle: s.italic ? 'italic' : 'normal', fill: toFill(s.fill || '#2a2438'),
     textAlign: s.align || 'left', charSpacing: s.spacing || 0, lineHeight: s.lh || 1.16,
   });
+  if (typeof s.fill === 'object') t.fillSpec = s.fill;
+  return t;
 }
 
 export function buildItems(items) {
   return items.map((it) => {
     let o;
     if (it.t === 'text') o = makeText(it, it.x, it.y, it.w);
-    else if (it.t === 'circle') o = new fabric.Ellipse({ left: it.x, top: it.y, rx: it.r, ry: it.r, fill: toFill(it.fill), name: 'Circle' });
+    else if (it.t === 'circle') o = new fabric.Ellipse({ left: it.x, top: it.y, rx: it.r, ry: it.r, fill: toFill(it.fill), strokeWidth: 0, name: 'Circle' });
     else if (it.t === 'rect') o = new fabric.Rect({ left: it.x, top: it.y, width: it.w, height: it.h, rx: it.rx || 0, ry: it.rx || 0, fill: toFill(it.fill), stroke: it.stroke, strokeWidth: it.sw || 0, name: 'Rectangle' });
     else o = makeShape(it.shape, it);
     o.set({ opacity: it.opacity ?? 1, angle: it.angle || 0, id: uid() });
@@ -73,8 +100,10 @@ export function buildItems(items) {
   });
 }
 
+const tileFor = (w, h) => Math.max(48, Math.min(240, Math.round(Math.min(w, h) / 9)));
+
 export function makeBg(w, h, fill) {
-  return new fabric.Rect({ left: 0, top: 0, width: w, height: h, fill: toFill(fill), isBg: true, selectable: false, evented: false, strokeWidth: 0, hoverCursor: 'default' });
+  return new fabric.Rect({ left: 0, top: 0, width: w, height: h, fill: toFill(fill, tileFor(w, h)), fillSpec: typeof fill === 'object' ? fill : undefined, isBg: true, selectable: false, evented: false, strokeWidth: 0, hoverCursor: 'default' });
 }
 
 export async function renderTemplateThumb(t, max = 360) {
@@ -86,6 +115,8 @@ export async function renderTemplateThumb(t, max = 360) {
   return url;
 }
 
+const walk = (objs, fn) => { for (const o of objs) { fn(o); if (o.objects) walk(o.objects, fn); } };
+
 export class Editor {
   constructor(canvasEl, stageEl, shadowEl, on) {
     this.stage = stageEl;
@@ -96,7 +127,7 @@ export class Editor {
     this.undoStack = [];
     this.redoStack = [];
     this.guides = [];
-    this.clip = null;
+    this.srcs = new Map(); // photo data kept once, however many undo steps refer to it
     this.busy = false;
     const c = (this.c = new fabric.Canvas(canvasEl, {
       preserveObjectStacking: true,
@@ -104,61 +135,117 @@ export class Editor {
       selectionColor: 'rgba(142,111,224,.12)',
       selectionBorderColor: ACCENT,
       selectionLineWidth: 1,
-      stopContextMenu: true,
+      stopContextMenu: false,
       fireRightClick: true,
-      targetFindTolerance: 6,
+      targetFindTolerance: coarse() ? 14 : 6,
     }));
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(stageEl);
 
-    const sel = () => this.on.selection?.();
+    const sel = () => { if (!this.pickHold) this.on.selection?.(); };
     c.on('selection:created', sel);
     c.on('selection:updated', sel);
     c.on('selection:cleared', sel);
-    c.on('object:modified', () => { this.clearGuides(); this.commit(); });
+    c.on('object:modified', () => { this.clearGuides(); this.commit(); this.on.selection?.(); });
     c.on('text:changed', () => this.on.change?.());
-    c.on('object:moving', (e) => this.snap(e.target));
-    c.on('mouse:up', () => this.clearGuides());
+    c.on('text:editing:exited', () => this.commit());
+    c.on('object:moving', (e) => { this.moving = true; this.snap(e.target); this.on.move?.(); });
+    c.on('object:scaling', () => { this.moving = true; if (this.cropping) this.updateCropPreview(); this.on.move?.(); });
+    c.on('object:rotating', (e) => {
+      this.moving = true;
+      // Settle on eighth turns when close, the way Keynote does.
+      const a = ((e.target.angle % 360) + 360) % 360;
+      const near = Math.round(a / 45) * 45;
+      if (Math.abs(a - near) < 3) e.target.rotate(near % 360);
+      this.on.move?.();
+    });
+    c.on('mouse:up', () => { this.clearGuides(); if (this.moving) { this.moving = false; this.on.move?.(); } });
     c.on('after:render', () => { this.syncShadow(); this.drawGuides(); });
-    c.on('object:scaling', (e) => this.cropping && this.updateCropPreview());
+    c.on('path:created', (e) => { e.path.set({ id: uid(), name: 'Drawing' }); this.commit(); });
     c.on('mouse:wheel', (opt) => {
       const e = opt.e;
       e.preventDefault();
       e.stopPropagation();
-      if (e.ctrlKey || e.metaKey) {
-        const z = Math.min(8, Math.max(0.05, c.getZoom() * Math.exp(-e.deltaY * 0.01)));
-        c.zoomToPoint(new fabric.Point(e.offsetX, e.offsetY), z);
-      } else {
-        c.relativePan(new fabric.Point(-e.deltaX, -e.deltaY));
-      }
-      this.on.zoom?.();
+      if (e.ctrlKey || e.metaKey) this.zoomAt(e.offsetX, e.offsetY, c.getZoom() * Math.exp(-e.deltaY * 0.01));
+      else { c.relativePan(new fabric.Point(-e.deltaX, -e.deltaY)); this.viewChanged(); }
     });
-    // Hold Space (or use the middle button) and drag to pan, like every Mac design app.
     c.on('mouse:down', (opt) => {
       if (this.spaceDown || opt.e.button === 1) {
         this.panning = { x: opt.e.clientX, y: opt.e.clientY };
         c.selection = false;
         c.setCursor('grabbing');
+      } else if (this.picking) {
+        // Tapping empty canvas would normally deselect; keep the photo being edited selected.
+        if (this.pickTarget && c.getActiveObject() !== this.pickTarget && c.contains(this.pickTarget)) c.setActiveObject(this.pickTarget);
+        this.pickHold = false;
+        if (!this.gesturing && !opt.e.button) this.picking(c.getScenePoint(opt.e));
       }
     });
+    c.on('mouse:down:before', () => { if (this.picking) this.pickHold = true; });
+    c.on('mouse:up', () => { this.pickHold = false; });
     c.on('mouse:move', (opt) => {
       if (!this.panning) return;
       c.relativePan(new fabric.Point(opt.e.clientX - this.panning.x, opt.e.clientY - this.panning.y));
       this.panning = { x: opt.e.clientX, y: opt.e.clientY };
       c.setCursor('grabbing');
+      this.viewChanged();
     });
-    c.on('mouse:up', () => {
-      if (this.panning) { this.panning = null; c.selection = !this.cropping && !this.spaceDown; }
-    });
+    c.on('mouse:up', () => { if (this.panning) { this.panning = null; c.selection = !this.cropping && !this.spaceDown; } });
+    this.wireTouch();
+  }
+
+  // Two fingers pan and pinch-zoom the page; one finger selects and moves things.
+  wireTouch() {
+    const el = this.stage;
+    let g = null;
+    const mid = (t) => { const r = el.getBoundingClientRect(); return { x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1 }; };
+    const start = (e) => {
+      if (e.touches.length < 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const c = this.c;
+      const t = c._currentTransform;
+      if (t) { // undo whatever the first finger had begun
+        t.target.set({ left: t.original.left, top: t.original.top, scaleX: t.original.scaleX, scaleY: t.original.scaleY, angle: t.original.angle });
+        t.target.setCoords();
+        c._currentTransform = null;
+      }
+      c._groupSelector = null;
+      c._isCurrentlyDrawing = false;
+      g = { ...mid(e.touches), z: c.getZoom() };
+      this.gesturing = true;
+    };
+    const move = (e) => {
+      if (!g || e.touches.length < 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const m = mid(e.touches);
+      this.c.relativePan(new fabric.Point(m.x - g.x, m.y - g.y));
+      this.zoomAt(m.x, m.y, this.c.getZoom() * (m.d / g.d));
+      g.x = m.x;
+      g.y = m.y;
+      g.d = m.d;
+    };
+    const end = (e) => {
+      if (!g) return;
+      if (e.touches.length < 2) { g = null; setTimeout(() => (this.gesturing = false), 80); this.c.requestRenderAll(); }
+      e.stopPropagation();
+    };
+    el.addEventListener('touchstart', start, { capture: true, passive: false });
+    el.addEventListener('touchmove', move, { capture: true, passive: false });
+    el.addEventListener('touchend', end, { capture: true });
+    el.addEventListener('touchcancel', end, { capture: true });
+    // Safari's own pinch gesture would zoom the whole window.
+    el.addEventListener('gesturestart', (e) => e.preventDefault());
   }
 
   setPan(on) {
     this.spaceDown = on;
-    this.c.selection = !on && !this.cropping;
-    this.c.skipTargetFind = on;
-    this.c.defaultCursor = on ? 'grab' : 'default';
-    this.c.setCursor(on ? 'grab' : 'default');
+    this.c.selection = !on && !this.cropping && !this.picking;
+    this.c.skipTargetFind = on || !!this.picking;
+    this.c.defaultCursor = on ? 'grab' : this.picking ? 'crosshair' : 'default';
+    this.c.setCursor(this.c.defaultCursor);
   }
 
   dispose() {
@@ -181,6 +268,8 @@ export class Editor {
     if (o instanceof fabric.Textbox) return 'text';
     if (o instanceof fabric.FabricImage) return 'image';
     if (o instanceof fabric.Group) return 'group';
+    if (o instanceof fabric.Line) return 'line';
+    if (o.name === 'Drawing') return 'drawing';
     return 'shape';
   }
 
@@ -188,8 +277,12 @@ export class Editor {
     this.w = w;
     this.h = h;
     this.c.clipPath = new fabric.Rect({ left: 0, top: 0, width: w, height: h, strokeWidth: 0 });
-    this.bg?.set({ width: w, height: h });
-    this.bg?.setCoords();
+    const bg = this.bg;
+    if (bg) {
+      bg.set({ width: w, height: h });
+      if (bg.fillSpec?.p) bg.set('fill', toFill(bg.fillSpec, tileFor(w, h)));
+      bg.setCoords();
+    }
   }
 
   async load(doc) {
@@ -200,7 +293,7 @@ export class Editor {
     const objs = doc.objects?.length ? await fabric.util.enlivenObjects(doc.objects) : [makeBg(doc.w, doc.h, doc.bg || '#ffffff')];
     objs.forEach((o) => this.prep(o));
     this.c.add(...objs);
-    if (!this.bg) { const b = makeBg(doc.w, doc.h, '#ffffff'); this.c.insertAt(0, b); }
+    if (!this.bg) this.c.insertAt(0, makeBg(doc.w, doc.h, '#ffffff'));
     this.busy = false;
     this.c.requestRenderAll();
   }
@@ -216,19 +309,39 @@ export class Editor {
     o.set({ lockMovementX: l, lockMovementY: l, lockScalingX: l, lockScalingY: l, lockRotation: l, hasControls: !l, editable: !l, hoverCursor: l ? 'default' : null });
   }
 
+  /** Plain data for the whole design, ready to store. */
   serialize() {
-    // Go through the canvas so objects inside a multi-selection are saved with page coordinates.
+    // Through the canvas, so things inside a multi-selection are saved with page coordinates.
     return this.c.toObject(PROPS).objects;
   }
 
+  // Undo steps share photo data instead of each carrying its own copy.
+  snapshot() {
+    const objects = this.serialize();
+    walk(objects, (o) => {
+      if (typeof o.src === 'string' && o.src.startsWith('data:')) {
+        let key = [...this.srcs.entries()].find(([, v]) => v === o.src)?.[0];
+        if (!key) { key = `src:${this.srcs.size}`; this.srcs.set(key, o.src); }
+        o.src = key;
+      }
+    });
+    return JSON.stringify({ w: this.w, h: this.h, objects });
+  }
+
+  unpack(snap) {
+    const doc = JSON.parse(snap);
+    walk(doc.objects, (o) => { if (this.srcs.has(o.src)) o.src = this.srcs.get(o.src); });
+    return doc;
+  }
+
   reset() {
-    this.undoStack = [JSON.stringify({ w: this.w, h: this.h, objects: this.serialize() })];
+    this.undoStack = [this.snapshot()];
     this.redoStack = [];
   }
 
   commit() {
     if (this.busy || this.cropping) return;
-    const snap = JSON.stringify({ w: this.w, h: this.h, objects: this.serialize() });
+    const snap = this.snapshot();
     if (snap === this.undoStack[this.undoStack.length - 1]) return;
     this.undoStack.push(snap);
     if (this.undoStack.length > 80) this.undoStack.shift();
@@ -241,19 +354,20 @@ export class Editor {
   canRedo() { return this.redoStack.length > 0; }
 
   async undo() {
-    if (!this.canUndo() || this.busy) return;
+    if (!this.canUndo() || this.busy || this.cropping) return;
     this.redoStack.push(this.undoStack.pop());
     await this.restore(this.undoStack[this.undoStack.length - 1]);
   }
   async redo() {
-    if (!this.canRedo() || this.busy) return;
+    if (!this.canRedo() || this.busy || this.cropping) return;
     const s = this.redoStack.pop();
     this.undoStack.push(s);
     await this.restore(s);
   }
   async restore(snap) {
-    const sizeChanged = JSON.parse(snap).w !== this.w || JSON.parse(snap).h !== this.h;
-    await this.load(JSON.parse(snap));
+    const doc = this.unpack(snap);
+    const sizeChanged = doc.w !== this.w || doc.h !== this.h;
+    await this.load(doc);
     if (sizeChanged) this.fit();
     this.on.selection?.();
     this.on.change?.();
@@ -267,24 +381,32 @@ export class Editor {
     this.c.setDimensions({ width: w, height: h });
     this.sized = true;
     if (first || this.fitted) this.fit();
+    else this.on.move?.();
   }
 
   fit() {
     const { clientWidth: cw, clientHeight: ch } = this.stage;
-    const z = Math.min((cw - 96) / this.w, (ch - 96) / this.h, 2);
+    const pad = cw < 700 ? 40 : 96;
+    const z = Math.max(0.02, Math.min((cw - pad) / this.w, (ch - pad) / this.h, 2));
     this.c.setViewportTransform([z, 0, 0, z, (cw - this.w * z) / 2, (ch - this.h * z) / 2]);
     this.fitted = true;
     this.on.zoom?.();
+    this.on.move?.();
   }
 
-  zoomBy(f) {
-    const { clientWidth: cw, clientHeight: ch } = this.stage;
-    const z = Math.min(8, Math.max(0.05, this.c.getZoom() * f));
-    this.c.zoomToPoint(new fabric.Point(cw / 2, ch / 2), z);
+  zoomAt(x, y, z) {
+    this.c.zoomToPoint(new fabric.Point(x, y), Math.min(8, Math.max(0.03, z)));
+    this.viewChanged();
+  }
+
+  viewChanged() {
     this.fitted = false;
     this.on.zoom?.();
+    this.on.move?.();
   }
 
+  zoomBy(f) { this.zoomAt(this.stage.clientWidth / 2, this.stage.clientHeight / 2, this.c.getZoom() * f); }
+  zoomTo(z) { this.zoomAt(this.stage.clientWidth / 2, this.stage.clientHeight / 2, z); }
   zoom() { return this.c.getZoom(); }
 
   syncShadow() {
@@ -292,11 +414,19 @@ export class Editor {
     Object.assign(this.shadow.style, { transform: `translate(${v[4]}px, ${v[5]}px)`, width: `${this.w * v[0]}px`, height: `${this.h * v[0]}px` });
   }
 
+  /** Where the selection sits on screen, for the floating action bar. */
+  selBox() {
+    const a = this.active();
+    if (!a || this.moving || a.isEditing || this.gesturing) return null;
+    const r = a.getBoundingRect();
+    const v = this.c.viewportTransform;
+    return { left: r.left * v[0] + v[4], top: r.top * v[3] + v[5], width: r.width * v[0], height: r.height * v[3] };
+  }
+
   // ---------- snapping ----------
   snap(t) {
     if (this.cropping) { this.updateCropPreview(); return; }
-    const z = this.c.getZoom();
-    const tol = 6 / z;
+    const tol = (coarse() ? 10 : 6) / this.c.getZoom();
     const r = t.getBoundingRect();
     const xs = [0, this.w / 2, this.w];
     const ys = [0, this.h / 2, this.h];
@@ -370,8 +500,9 @@ export class Editor {
   }
 
   addShape(id) {
+    const def = shapeDef(id);
     const s = Math.round(Math.min(this.w, this.h) * 0.3);
-    const o = makeShape(id, { w: id === 'line' ? s * 1.6 : s, h: s, fill: ACCENT });
+    const o = makeShape(id, { w: def.kind === 'line' ? s * 1.6 : s * (def.wide ? 1.5 : 1), h: s / (def.wide ? 1.5 : 1), fill: ACCENT });
     this.center(o);
     return this.place(o);
   }
@@ -394,12 +525,18 @@ export class Editor {
     return this.place(img);
   }
 
+  /** Replace the whole design with a built-in template or one of her saved ones. */
   async applyTemplate(t) {
     this.busy = true;
     this.c.discardActiveObject();
     this.c.remove(...this.c.getObjects());
     this.setSize(t.w, t.h);
-    this.c.add(makeBg(t.w, t.h, t.bg), ...buildItems(t.items));
+    if (t.objects) {
+      const objs = await fabric.util.enlivenObjects(JSON.parse(JSON.stringify(t.objects)));
+      objs.forEach((o) => { if (!o.isBg) o.id = uid(); this.prep(o); });
+      this.c.add(...objs);
+    } else this.c.add(makeBg(t.w, t.h, t.bg), ...buildItems(t.items));
+    if (!this.bg) this.c.insertAt(0, makeBg(t.w, t.h, '#ffffff'));
     this.busy = false;
     this.fit();
     this.commit();
@@ -417,15 +554,40 @@ export class Editor {
       o.setCoords();
     }
     this.setSize(w, h);
+    const photo = this.bgPhoto();
+    if (photo) { // a background photo keeps covering the page
+      const k = Math.max(w / photo.width, h / photo.height);
+      photo.set({ scaleX: k, scaleY: k, left: (w - photo.width * k) / 2, top: (h - photo.height * k) / 2 });
+      photo.setCoords();
+    }
     this.fit();
     this.commit();
     this.on.selection?.();
   }
 
+  // ---------- drawing ----------
+  setDraw(opts) {
+    const c = this.c;
+    c.isDrawingMode = !!opts;
+    this.drawing = !!opts;
+    if (!opts) return;
+    c.discardActiveObject();
+    const b = new fabric.PencilBrush(c);
+    b.color = opts.color;
+    b.width = opts.size;
+    b.decimate = 2;
+    b.strokeLineCap = b.strokeLineJoin = 'round';
+    c.freeDrawingBrush = b;
+    c.requestRenderAll();
+  }
+
   // ---------- editing ----------
   set(props, final = true) {
     for (const o of this.targets()) {
-      for (const [k, v] of Object.entries(props)) o.set(k, k === 'fill' || k === 'stroke' ? toFill(v) : v);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'fill') o.fillSpec = v && typeof v === 'object' ? v : undefined;
+        o.set(k, k === 'fill' || k === 'stroke' ? toFill(v) : v);
+      }
       o.setCoords();
     }
     this.c.requestRenderAll();
@@ -433,31 +595,95 @@ export class Editor {
   }
 
   setBg(fill, final = true) {
-    this.bg.set('fill', toFill(fill));
+    const bg = this.bg;
+    bg.fillSpec = fill && typeof fill === 'object' ? fill : undefined;
+    bg.set('fill', toFill(fill, tileFor(this.w, this.h)));
     this.c.requestRenderAll();
     if (final) this.commit();
   }
+
+  /** A photo already on the page that is acting as the background, if any. */
+  bgPhoto() { return this.objects().find((o) => o.name === 'Background photo'); }
 
   setShadow(on) {
     this.set({ shadow: on ? new fabric.Shadow({ color: 'rgba(42,36,56,.28)', blur: 28, offsetX: 0, offsetY: 12 }) : null });
   }
 
+  setShadowProp(patch, final = true) {
+    for (const o of this.targets()) if (o.shadow) { Object.assign(o.shadow, patch); o.dirty = true; }
+    this.c.requestRenderAll();
+    if (final) this.commit();
+  }
+
+  setDash(style) {
+    for (const o of this.targets()) o.set({ strokeDashArray: dashFor(style, o.strokeWidth || 4), strokeLineCap: style === 'dotted' || o instanceof fabric.Line ? 'round' : 'butt' });
+    this.commit();
+  }
+
+  dashOf(o) {
+    const d = o.strokeDashArray;
+    return !d ? 'solid' : d[0] < 1 ? 'dotted' : 'dashed';
+  }
+
+  setTextCase(mode) {
+    for (const o of this.targets()) {
+      if (!(o instanceof fabric.Textbox)) continue;
+      const t = o.text;
+      o.set('text', mode === 'upper' ? t.toUpperCase() : mode === 'lower' ? t.toLowerCase() : t.toLowerCase().replace(/(^|[\s\-“"(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()));
+    }
+    this.commit();
+  }
+
+  setEffect(name) {
+    for (const o of this.targets()) {
+      if (!(o instanceof fabric.Textbox)) continue;
+      const fs = o.fontSize;
+      const wasHollow = o.effect === 'hollow';
+      const colour = wasHollow ? o.stroke : typeof o.fill === 'string' ? o.fill : '#6a4bc4';
+      if (wasHollow) o.set('fill', o.stroke);
+      o.set({ shadow: null, stroke: null, strokeWidth: 0, textBackgroundColor: '', paintFirst: 'fill' });
+      if (name === 'shadow') o.set('shadow', new fabric.Shadow({ color: 'rgba(42,36,56,.35)', blur: fs * 0.12, offsetX: 0, offsetY: fs * 0.06 }));
+      if (name === 'lift') o.set('shadow', new fabric.Shadow({ color: 'rgba(42,36,56,.28)', blur: fs * 0.5, offsetX: 0, offsetY: fs * 0.02 }));
+      if (name === 'glow') o.set('shadow', new fabric.Shadow({ color: colour, blur: fs * 0.4, offsetX: 0, offsetY: 0 }));
+      if (name === 'echo') o.set('shadow', new fabric.Shadow({ color: 'rgba(142,111,224,.45)', blur: 0, offsetX: fs * 0.06, offsetY: fs * 0.06 }));
+      if (name === 'outline') o.set({ stroke: '#2a2438', strokeWidth: Math.max(1, fs * 0.07), paintFirst: 'stroke', strokeLineJoin: 'round' });
+      if (name === 'hollow') { o.fillSpec = undefined; o.set({ stroke: colour, strokeWidth: Math.max(1, fs * 0.03), fill: 'rgba(0,0,0,0)', strokeLineJoin: 'round' }); }
+      if (name === 'highlight') o.set('textBackgroundColor', '#fff1b8');
+      o.effect = name === 'none' ? undefined : name;
+      o.dirty = true;
+    }
+    this.commit();
+  }
+
+  buildFilters(o) {
+    const f = o.fx || {};
+    const F = fabric.filters;
+    const list = [];
+    if (f.look && F[f.look]) list.push(new F[f.look]());
+    if (f.gray) list.push(new F.Grayscale());
+    if (f.sepia) list.push(new F.Sepia());
+    if (f.invert) list.push(new F.Invert());
+    if (f.warmth) list.push(new F.ColorMatrix({ matrix: [1 + 0.14 * f.warmth, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1 - 0.14 * f.warmth, 0, 0, 0, 0, 0, 1, 0] }));
+    if (f.hue) list.push(new F.HueRotation({ rotation: f.hue }));
+    if (f.brightness) list.push(new F.Brightness({ brightness: f.brightness }));
+    if (f.contrast) list.push(new F.Contrast({ contrast: f.contrast }));
+    if (f.saturation) list.push(new F.Saturation({ saturation: f.saturation }));
+    if (f.vibrance) list.push(new F.Vibrance({ vibrance: f.vibrance }));
+    if (f.sharpen) list.push(new F.Convolute({ matrix: [0, -f.sharpen, 0, -f.sharpen, 1 + 4 * f.sharpen, -f.sharpen, 0, -f.sharpen, 0] }));
+    if (f.blur) list.push(new F.Blur({ blur: f.blur }));
+    if (f.pixelate > 1) list.push(new F.Pixelate({ blocksize: Math.round(f.pixelate) }));
+    if (f.noise) list.push(new F.Noise({ noise: f.noise }));
+    if (f.tint?.alpha) list.push(new F.BlendColor({ color: f.tint.color, mode: 'tint', alpha: f.tint.alpha }));
+    o.filters = list;
+    o.applyFilters();
+  }
+
   setFx(patch, final = true, replace = false) {
     for (const o of this.targets()) {
       if (!(o instanceof fabric.FabricImage)) continue;
-      o.fx = replace ? { ...patch } : { ...(o.fx || {}), ...patch };
-      const f = o.fx;
-      const F = fabric.filters;
-      const list = [];
-      if (f.gray) list.push(new F.Grayscale());
-      if (f.sepia) list.push(new F.Sepia());
-      if (f.warmth) list.push(new F.ColorMatrix({ matrix: [1 + 0.14 * f.warmth, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1 - 0.14 * f.warmth, 0, 0, 0, 0, 0, 1, 0] }));
-      if (f.brightness) list.push(new F.Brightness({ brightness: f.brightness }));
-      if (f.contrast) list.push(new F.Contrast({ contrast: f.contrast }));
-      if (f.saturation) list.push(new F.Saturation({ saturation: f.saturation }));
-      if (f.blur) list.push(new F.Blur({ blur: f.blur }));
-      o.filters = list;
-      o.applyFilters();
+      // Looks replace each other; a colour overlay survives a change of look.
+      o.fx = replace ? { ...patch, ...(o.fx?.tint ? { tint: o.fx.tint } : {}) } : { ...(o.fx || {}), ...patch };
+      this.buildFilters(o);
     }
     this.c.requestRenderAll();
     if (final) this.commit();
@@ -470,18 +696,12 @@ export class Editor {
         o.set({ rx: r, ry: r });
       } else if (o instanceof fabric.FabricImage) {
         o.radius = pct;
-        this.roundImage(o);
+        o.mask = undefined;
+        this.applyClip(o);
       }
     }
     this.c.requestRenderAll();
     if (final) this.commit();
-  }
-
-  roundImage(o) {
-    const pct = o.radius || 0;
-    const r = (pct / 100) * (Math.min(o.width, o.height) / 2);
-    o.clipPath = pct ? new fabric.Rect({ width: o.width, height: o.height, rx: r, ry: r, originX: 'center', originY: 'center', left: 0, top: 0 }) : undefined;
-    o.dirty = true;
   }
 
   radiusOf(o) {
@@ -489,36 +709,132 @@ export class Editor {
     return o.radius || 0;
   }
 
-  align(how) {
+  /** Cut a photo to a shape (mask) or round its corners. */
+  applyClip(o) {
+    const { width: w, height: h } = o;
+    const centre = { originX: 'center', originY: 'center', left: 0, top: 0 };
+    let clip;
+    if (o.mask) {
+      const def = shapeDef(o.mask);
+      if (def.kind === 'ellipse') clip = new fabric.Ellipse({ rx: w / 2, ry: h / 2, ...centre });
+      else if (def.kind === 'rect') { const r = ((def.rx || 0) / 100) * Math.min(w, h); clip = new fabric.Rect({ width: w, height: h, rx: r, ry: r, ...centre }); }
+      else { clip = new fabric.Path(def.d, { strokeWidth: 0 }); clip.set({ scaleX: w / clip.width, scaleY: h / clip.height, ...centre }); }
+    } else if (o.radius) {
+      const r = (o.radius / 100) * (Math.min(w, h) / 2);
+      clip = new fabric.Rect({ width: w, height: h, rx: r, ry: r, ...centre });
+    }
+    o.clipPath = clip;
+    o.dirty = true;
+  }
+
+  setMask(id) {
+    for (const o of this.targets()) {
+      if (!(o instanceof fabric.FabricImage)) continue;
+      if (id && Math.abs(o.width - o.height) > 1) { // start from a centred square so circles are circles
+        const c = o.getCenterPoint();
+        const s = Math.min(o.width, o.height);
+        o.set({ cropX: o.cropX + (o.width - s) / 2, cropY: o.cropY + (o.height - s) / 2, width: s, height: s });
+        o.setPositionByOrigin(c, 'center', 'center');
+      }
+      o.mask = id || undefined;
+      if (id) o.radius = 0;
+      this.applyClip(o);
+      o.setCoords();
+    }
+    this.commit();
+    this.on.selection?.();
+  }
+
+  // ---------- geometry ----------
+  geom() {
+    const a = this.active();
+    if (!a) return null;
+    const r = a.getBoundingRect();
+    return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(a.getScaledWidth()), h: Math.round(a.getScaledHeight()), angle: Math.round(((a.angle % 360) + 360) % 360) };
+  }
+
+  setGeom({ x, y, w, h, angle }, keepRatio = true) {
+    const a = this.active();
+    if (!a || this.targets().some((o) => o.locked)) return;
+    if (angle != null) a.rotate(((angle % 360) + 360) % 360);
+    if (w != null && w > 0) { const f = w / a.getScaledWidth(); a.set(keepRatio ? { scaleX: a.scaleX * f, scaleY: a.scaleY * f } : { scaleX: a.scaleX * f }); }
+    if (h != null && h > 0) { const f = h / a.getScaledHeight(); a.set(keepRatio ? { scaleX: a.scaleX * f, scaleY: a.scaleY * f } : { scaleY: a.scaleY * f }); }
+    a.setCoords();
+    const r = a.getBoundingRect();
+    if (x != null) a.set('left', a.left + x - r.left);
+    if (y != null) a.set('top', a.top + y - r.top);
+    a.setCoords();
+    this.commit();
+    this.on.selection?.();
+  }
+
+  rotate90(dir = 1) {
+    const a = this.active();
+    if (a) this.setGeom({ angle: Math.round(a.angle / 90) * 90 + 90 * dir });
+  }
+
+  /** Scale the selection to fit inside the page, or to cover it. */
+  fitPage(mode) {
+    const a = this.active();
+    if (!a || this.targets().some((o) => o.locked)) return;
+    a.rotate(0);
+    const s = (mode === 'fill' ? Math.max : Math.min)(this.w / a.getScaledWidth(), this.h / a.getScaledHeight());
+    a.set({ scaleX: a.scaleX * s, scaleY: a.scaleY * s });
+    a.setCoords();
+    this.center(a);
+    this.commit();
+    this.on.selection?.();
+  }
+
+  // Work on the members of a multi-selection in page coordinates.
+  eachInScene(fn) {
     const a = this.active();
     if (!a) return;
-    const multi = a instanceof fabric.ActiveSelection;
-    const box = multi ? a.getBoundingRect() : { left: 0, top: 0, width: this.w, height: this.h };
-    const move = (o, r) => {
-      const d = { x: 0, y: 0 };
-      if (how === 'left') d.x = box.left - r.left;
-      if (how === 'center') d.x = box.left + box.width / 2 - (r.left + r.width / 2);
-      if (how === 'right') d.x = box.left + box.width - (r.left + r.width);
-      if (how === 'top') d.y = box.top - r.top;
-      if (how === 'middle') d.y = box.top + box.height / 2 - (r.top + r.height / 2);
-      if (how === 'bottom') d.y = box.top + box.height - (r.top + r.height);
-      return d;
-    };
-    if (multi) {
-      // Positions inside a selection are relative to it, so work in scene space.
-      const objs = a.getObjects();
-      this.c.discardActiveObject();
+    if (!(a instanceof fabric.ActiveSelection)) { fn([a], { left: 0, top: 0, width: this.w, height: this.h }); return; }
+    const box = a.getBoundingRect();
+    const objs = a.getObjects();
+    this.c.discardActiveObject();
+    fn(objs, box);
+    this.c.setActiveObject(new fabric.ActiveSelection(objs, { canvas: this.c }));
+  }
+
+  align(how) {
+    this.eachInScene((objs, box) => {
       for (const o of objs) {
-        const d = move(o, o.getBoundingRect());
-        o.set({ left: o.left + d.x, top: o.top + d.y });
+        if (o.locked) continue;
+        const r = o.getBoundingRect();
+        let dx = 0;
+        let dy = 0;
+        if (how === 'left') dx = box.left - r.left;
+        if (how === 'center') dx = box.left + box.width / 2 - (r.left + r.width / 2);
+        if (how === 'right') dx = box.left + box.width - (r.left + r.width);
+        if (how === 'top') dy = box.top - r.top;
+        if (how === 'middle') dy = box.top + box.height / 2 - (r.top + r.height / 2);
+        if (how === 'bottom') dy = box.top + box.height - (r.top + r.height);
+        o.set({ left: o.left + dx, top: o.top + dy });
         o.setCoords();
       }
-      this.c.setActiveObject(new fabric.ActiveSelection(objs, { canvas: this.c }));
-    } else {
-      const d = move(a, a.getBoundingRect());
-      a.set({ left: a.left + d.x, top: a.top + d.y });
-      a.setCoords();
-    }
+    });
+    this.commit();
+    this.on.selection?.();
+  }
+
+  /** Space three or more things evenly. axis: 'h' or 'v'. */
+  distribute(axis) {
+    this.eachInScene((objs) => {
+      if (objs.length < 3) return;
+      const k = axis === 'h' ? ['left', 'width'] : ['top', 'height'];
+      const rows = objs.map((o) => ({ o, r: o.getBoundingRect() })).sort((p, q) => p.r[k[0]] - q.r[k[0]]);
+      const first = rows[0].r[k[0]];
+      const last = rows[rows.length - 1].r[k[0]] + rows[rows.length - 1].r[k[1]];
+      const gap = (last - first - rows.reduce((s, p) => s + p.r[k[1]], 0)) / (rows.length - 1);
+      let at = first;
+      for (const { o, r } of rows) {
+        o.set(k[0], o[k[0]] + at - r[k[0]]);
+        o.setCoords();
+        at += r[k[1]] + gap;
+      }
+    });
     this.commit();
   }
 
@@ -533,12 +849,20 @@ export class Editor {
     this.commit();
   }
 
+  /** Move a layer to a position counted from the top of the Layers list. */
+  moveLayer(o, fromTop) {
+    const n = this.objects().length;
+    this.c.moveObjectTo(o, Math.max(1, Math.min(n, n - fromTop)));
+    this.commit();
+  }
+
   nudge(dx, dy) {
     const a = this.active();
     if (!a || this.targets().some((o) => o.locked)) return;
     a.set({ left: a.left + dx, top: a.top + dy });
     a.setCoords();
     this.c.requestRenderAll();
+    this.on.move?.();
     clearTimeout(this.nudgeTimer);
     this.nudgeTimer = setTimeout(() => this.commit(), 350);
   }
@@ -583,6 +907,30 @@ export class Editor {
     this.clipboard = keep;
   }
 
+  /** Copy the look (colour, border, shadow, font) of the selection, to paste onto something else. */
+  copyStyle() {
+    const o = this.targets()[0];
+    if (!o) return;
+    const keys = ['fill', 'stroke', 'strokeWidth', 'strokeDashArray', 'opacity', 'shadow', 'fillSpec'];
+    if (o instanceof fabric.Textbox) keys.push('fontFamily', 'fontWeight', 'fontStyle', 'underline', 'linethrough', 'charSpacing', 'lineHeight', 'textBackgroundColor', 'paintFirst', 'effect');
+    this.style = { props: Object.fromEntries(keys.map((k) => [k, o[k]])) };
+  }
+
+  pasteStyle() {
+    if (!this.style) return;
+    const textOnly = /^(font|underline|linethrough|charSpacing|lineHeight|textBackground|paintFirst|effect)/;
+    for (const o of this.targets()) {
+      for (const [k, v] of Object.entries(this.style.props)) {
+        if (textOnly.test(k) && !(o instanceof fabric.Textbox)) continue;
+        if (o instanceof fabric.FabricImage && /^fill/.test(k)) continue;
+        o.set(k, k === 'shadow' && v ? new fabric.Shadow(v.toObject()) : v);
+      }
+      o.dirty = true;
+    }
+    this.commit();
+    this.on.selection?.();
+  }
+
   selectAll() {
     const objs = this.objects().filter((o) => !o.locked && o.visible);
     if (!objs.length) return;
@@ -602,14 +950,23 @@ export class Editor {
     this.c.requestRenderAll();
   }
 
+  editText() {
+    const o = this.active();
+    if (!(o instanceof fabric.Textbox) || o.locked) return;
+    o.enterEditing();
+    o.selectAll();
+    o.hiddenTextarea?.focus();
+    this.c.requestRenderAll();
+    this.on.move?.();
+  }
+
   group() {
     const a = this.active();
     if (!(a instanceof fabric.ActiveSelection)) return;
     const objs = a.removeAll();
     this.c.discardActiveObject();
     this.c.remove(...objs);
-    const g = new fabric.Group(objs, { name: 'Group' });
-    this.place(g);
+    this.place(new fabric.Group(objs, { name: 'Group' }));
   }
 
   ungroup() {
@@ -643,9 +1000,11 @@ export class Editor {
   setAsBackground() {
     const o = this.active();
     if (!(o instanceof fabric.FabricImage)) return;
+    const old = this.bgPhoto();
+    if (old && old !== o) this.c.remove(old);
     const s = Math.max(this.w / o.width, this.h / o.height);
-    o.set({ angle: 0, scaleX: s, scaleY: s, left: (this.w - o.width * s) / 2, top: (this.h - o.height * s) / 2, locked: true, radius: 0 });
-    this.roundImage(o);
+    o.set({ angle: 0, scaleX: s, scaleY: s, left: (this.w - o.width * s) / 2, top: (this.h - o.height * s) / 2, locked: true, radius: 0, mask: undefined, name: 'Background photo' });
+    this.applyClip(o);
     this.applyLock(o);
     o.setCoords();
     this.c.sendObjectToBack(o);
@@ -653,6 +1012,100 @@ export class Editor {
     this.c.discardActiveObject();
     this.commit();
     this.on.selection?.();
+  }
+
+  removeBgPhoto() {
+    const o = this.bgPhoto();
+    if (!o) return;
+    this.c.discardActiveObject();
+    this.c.remove(o);
+    this.commit();
+    this.on.selection?.();
+  }
+
+  async replaceImage(url) {
+    const o = this.active();
+    if (!(o instanceof fabric.FabricImage)) return;
+    const shown = o.getScaledWidth();
+    const c = o.getCenterPoint();
+    await o.setSrc(url);
+    o.set({ cropX: 0, cropY: 0 });
+    const s = shown / o.width;
+    o.set({ scaleX: s, scaleY: s });
+    o.setPositionByOrigin(c, 'center', 'center');
+    this.buildFilters(o);
+    this.applyClip(o);
+    o.setCoords();
+    this.commit();
+    this.on.selection?.();
+  }
+
+  // ---------- colours across the whole design ----------
+  docColors() {
+    const seen = new Map();
+    const note = (v) => { if (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) seen.set(v.toLowerCase(), (seen.get(v.toLowerCase()) || 0) + 1); };
+    const visit = (o) => { note(o.fill); if (o.strokeWidth) note(o.stroke); o.getObjects?.().forEach(visit); };
+    this.c.getObjects().forEach(visit);
+    return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  }
+
+  /** Change one colour to another everywhere it is used. */
+  replaceColor(from, to) {
+    let n = 0;
+    const same = (v) => typeof v === 'string' && v.toLowerCase() === from.toLowerCase();
+    const visit = (o) => {
+      if (same(o.fill)) { o.set('fill', to); n++; }
+      if (same(o.stroke)) { o.set('stroke', to); n++; }
+      o.dirty = true;
+      o.getObjects?.().forEach(visit);
+    };
+    this.c.getObjects().forEach(visit);
+    if (n) this.commit();
+    this.on.selection?.();
+    return n;
+  }
+
+  // ---------- pixel tools (cut out, fill) ----------
+  /** While picking, each tap on the page calls back with the tapped point. */
+  setPick(cb, target = null) {
+    this.picking = cb || null;
+    this.pickTarget = cb ? target : null;
+    this.pickHold = false;
+    this.c.skipTargetFind = !!cb;
+    this.c.selection = !cb;
+    this.c.defaultCursor = cb ? 'crosshair' : 'default';
+    this.c.setCursor(this.c.defaultCursor);
+  }
+
+  /** Page point → pixel position inside a photo, or null when outside it. */
+  toPixel(img, pt) {
+    const l = fabric.util.transformPoint(pt, fabric.util.invertTransform(img.calcTransformMatrix()));
+    if (Math.abs(l.x) > img.width / 2 || Math.abs(l.y) > img.height / 2) return null;
+    return { x: Math.floor(l.x + img.width / 2 + img.cropX), y: Math.floor(l.y + img.height / 2 + img.cropY) };
+  }
+
+  /** Run a pixel function over a photo and keep the result. fn(data, w, h) returns the count changed. */
+  async bake(img, fn) {
+    const el = img._originalElement || img.getElement();
+    const w = el.naturalWidth || el.width;
+    const h = el.naturalHeight || el.height;
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(el, 0, 0);
+    const id = ctx.getImageData(0, 0, w, h);
+    const n = fn(id.data, w, h);
+    if (!n) return 0;
+    ctx.putImageData(id, 0, 0);
+    const keep = { cropX: img.cropX, cropY: img.cropY, width: img.width, height: img.height };
+    await img.setSrc(cv.toDataURL('image/png'));
+    img.set(keep);
+    this.buildFilters(img);
+    this.applyClip(img);
+    img.setCoords();
+    this.commit();
+    return n;
   }
 
   // ---------- crop ----------
@@ -686,19 +1139,41 @@ export class Editor {
       o.set({ evented: false, selectable: false });
     }
     c.selection = false;
+    c.uniformScaling = false;
     // A second copy, clipped to the crop box, sits on top of the dimmed original.
     img.clone(PROPS).then((copy) => {
       if (!this.cropping) return;
       copy.set({ helper: true, evented: false, selectable: false, opacity: 1 });
       this.cropping.copy = copy;
       img.set('opacity', 0.3);
-      const i = c.getObjects().indexOf(img);
-      c.insertAt(i + 1, copy);
+      c.insertAt(c.getObjects().indexOf(img) + 1, copy);
       c.add(box);
       c.setActiveObject(box);
       this.updateCropPreview();
       this.on.crop?.(true);
     });
+  }
+
+  /** ratio: 0 = free, -1 = the photo's own shape, otherwise width / height. */
+  setCropRatio(ratio) {
+    const k = this.cropping;
+    if (!k) return;
+    const { box, img } = k;
+    const free = !ratio;
+    k.ratio = ratio;
+    this.c.uniformScaling = !free;
+    box.setControlsVisibility({ mtr: false, ml: free, mr: free, mt: free, mb: free });
+    if (!free) {
+      const iw = img.width * img.scaleX;
+      const ih = img.height * img.scaleY;
+      const r = ratio < 0 ? iw / ih : ratio;
+      const bw = Math.min(iw, ih * r);
+      const p = img.getCenterPoint();
+      box.set({ width: bw, height: bw / r, scaleX: 1, scaleY: 1, left: p.x, top: p.y });
+    }
+    box.setCoords();
+    this.updateCropPreview();
+    this.c.requestRenderAll();
   }
 
   updateCropPreview() {
@@ -740,9 +1215,10 @@ export class Editor {
     c.remove(box);
     if (copy) c.remove(copy);
     for (const [o, ev, se] of k.restore) o.set({ evented: ev, selectable: se });
-    this.roundImage(img);
+    this.applyClip(img);
     img.setCoords();
     c.selection = true;
+    c.uniformScaling = true;
     this.cropping = null;
     c.setActiveObject(img);
     this.on.crop?.(false);
@@ -752,17 +1228,33 @@ export class Editor {
   }
 
   // ---------- export ----------
-  render({ format = 'png', multiplier = 1, transparent = false, quality = 0.92 } = {}) {
+  withPage(transparent, fn) {
     const c = this.c;
     const v = c.viewportTransform;
     const bg = this.bg;
     c.viewportTransform = [1, 0, 0, 1, 0, 0];
     if (transparent) bg.visible = false;
-    const url = c.toDataURL({ format, quality, multiplier, left: 0, top: 0, width: this.w, height: this.h, enableRetinaScaling: false });
-    bg.visible = true;
-    c.viewportTransform = v;
-    c.requestRenderAll();
-    return url;
+    try { return fn(c); } finally {
+      bg.visible = true;
+      c.viewportTransform = v;
+      c.requestRenderAll();
+    }
+  }
+
+  renderCanvas({ multiplier = 1, transparent = false } = {}) {
+    return this.withPage(transparent, (c) => c.toCanvasElement(multiplier, { left: 0, top: 0, width: this.w, height: this.h }));
+  }
+
+  render({ format = 'png', multiplier = 1, transparent = false, quality = 0.92 } = {}) {
+    return this.renderCanvas({ multiplier, transparent }).toDataURL(`image/${format}`, quality);
+  }
+
+  toSVG({ transparent = false, width = this.w, height = this.h } = {}) {
+    return this.withPage(transparent, (c) => {
+      const clip = c.clipPath;
+      c.clipPath = undefined; // the viewBox already crops to the page
+      try { return c.toSVG({ width: `${width}`, height: `${height}`, viewBox: { x: 0, y: 0, width: this.w, height: this.h } }); } finally { c.clipPath = clip; }
+    });
   }
 
   thumb() {
