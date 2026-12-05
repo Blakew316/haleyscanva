@@ -1,5 +1,5 @@
 // Sheets: custom size, export, search (command palette), keyboard shortcuts, and backup.
-import { h, sheet, toast, download, pickFile, CMD, isMac, isTouch } from './dom.js';
+import { h, sheet, toast, download, pickFile, CMD, isMac, isTouch, inApp } from './dom.js';
 import { icon } from './icons.js';
 import { exportDesign, maxPixels, EXT } from './exporter.js';
 import { store } from './store.js';
@@ -66,7 +66,7 @@ export function exportSheet() {
       const wIn = h('input', { type: 'number', class: 'num', id: 'ex-w', value: width, min: 16, inputMode: 'numeric', onchange: () => { width = clamp(+wIn.value || ed.w); draw(); } });
       const hIn = h('input', { type: 'number', class: 'num', id: 'ex-h', value: height(), min: 16, inputMode: 'numeric', onchange: () => { width = clamp(((+hIn.value || ed.h) * ed.w) / ed.h); draw(); } });
       const scale = width / ed.w;
-      const canShare = !!navigator.canShare && (() => { try { return navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] }); } catch { return false; } })();
+      const canShare = !inApp() && !!navigator.canShare && (() => { try { return navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] }); } catch { return false; } })();
       root.replaceChildren(
         h('h2', {}, 'Export'),
         h('div', { class: 'export-grid' },
@@ -88,9 +88,9 @@ export function exportSheet() {
             (o.format === 'png' || o.format === 'svg') && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: o.transparent, id: 'ex-clear', onchange: (e) => { o.transparent = e.target.checked; draw(); } }), 'Transparent background'))),
         h('div', { class: 'sheet-actions' },
           h('button', { class: 'btn', onclick: () => { remember(); close(null); } }, 'Cancel'),
-          o.format === 'png' && window.ClipboardItem && h('button', { class: 'btn', 'data-k': 'copy', onclick: () => run(async (blob) => { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Copied. Paste it anywhere.'); close(true); }) }, h('span', { html: icon('copy', 15) }), 'Copy'),
+          o.format === 'png' && window.ClipboardItem && !inApp() && h('button', { class: 'btn', 'data-k': 'copy', onclick: () => run(async (blob) => { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Copied. Paste it anywhere.'); close(true); }) }, h('span', { html: icon('copy', 15) }), 'Copy'),
           canShare && h('button', { class: 'btn', onclick: () => run(async (blob) => { try { await navigator.share({ files: [new File([blob], name(), { type: blob.type })] }); close(true); } catch { /* she closed the share sheet */ } }) }, h('span', { html: icon('share', 15) }), 'Share'),
-          h('button', { class: 'btn primary', 'data-k': 'download', onclick: () => run(async (blob) => { download(blob, name()); toast(isTouch() ? 'Saved. Look in Files or your Downloads.' : 'Saved to your Downloads folder.'); close(true); }) }, 'Download')));
+          h('button', { class: 'btn primary', 'data-k': 'download', onclick: () => run(async (blob) => { download(blob, name()); if (!inApp()) toast(isTouch() ? 'Saved. Look in Files or your Downloads.' : 'Saved to your Downloads folder.'); close(true); }) }, inApp() ? 'Save or Share…' : 'Download')));
     };
     draw();
     return root;
@@ -144,23 +144,25 @@ export function shortcutsSheet() {
 
 // ---------- safekeeping ----------
 export async function backupSheet() {
-  const safe = await store.protect();
+  const app = inApp();
+  const safe = app || (await store.protect());
   const used = await store.usage();
   const counts = { designs: (await store.designs.list()).length, templates: S.myTemplates.length, assets: S.assets.length };
   const res = await sheet((close) => h('div', {},
     h('h2', {}, 'Your saved work'),
     h('p', { class: 'sheet-sub' }, `${counts.designs} design${counts.designs === 1 ? '' : 's'}, ${counts.templates} of your templates and ${counts.assets} uploaded photo${counts.assets === 1 ? '' : 's'} are saved on this device${used ? ` (${(used / 1048576).toFixed(1)} MB)` : ''}. Everything saves automatically as you work.`),
     h('div', { class: `safe ${safe ? 'yes' : ''}` }, h('span', { html: icon('shield', 18) }),
-      safe ? 'This device has agreed to keep your work until you remove it yourself.'
+      app ? 'Your work is stored inside the app on this iPad. Deleting the app deletes it, so keep a backup file.'
+        : safe ? 'This device has agreed to keep your work until you remove it yourself.'
         : 'To be sure this device never clears your work, add Lilac Studio to the Dock (Mac: File → Add to Dock) or Home Screen (iPad: Share → Add to Home Screen), and keep a backup file.'),
     h('p', { class: 'sheet-sub' }, 'A backup file holds all of it. Keep one somewhere safe, or use it to move your work to another Mac or iPad.'),
     h('div', { class: 'sheet-actions' },
       h('button', { class: 'btn', onclick: () => close(null) }, 'Done'),
       h('button', { class: 'btn', 'data-k': 'restore', onclick: () => close('restore') }, 'Restore from backup…'),
-      h('button', { class: 'btn primary', 'data-k': 'backup', onclick: () => close('backup') }, 'Download backup'))));
+      h('button', { class: 'btn primary', 'data-k': 'backup', onclick: () => close('backup') }, app ? 'Save backup…' : 'Download backup'))));
   if (res === 'backup') {
     download(new Blob([JSON.stringify(await store.backup())], { type: 'application/json' }), `Lilac Studio backup ${new Date().toISOString().slice(0, 10)}.lilacbackup`);
-    toast('Backup saved to your Downloads.');
+    if (!app) toast('Backup saved to your Downloads.');
   }
   if (res === 'restore') {
     const [f] = await pickFile('.lilacbackup,.json,application/json');

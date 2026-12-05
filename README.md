@@ -34,6 +34,18 @@ Then open the address it prints. In Safari on a Mac choose **File → Add to Doc
 
 `npm run build` produces a static site in `dist/` that can be hosted anywhere.
 
+## iPad app
+
+`ios/` holds an Xcode project that wraps the editor as a full-screen iPad app. Work is stored inside the app, and exports go through the system share sheet (Save Image, Save to Files, AirDrop, Print).
+
+With the iPad connected by cable, unlocked, trusted, and with Developer Mode on:
+
+```bash
+./ios/install.sh
+```
+
+It builds the editor, signs the app with the Apple Development certificate from Xcode (Settings → Accounts) and installs it. Or open `ios/LilacStudio.xcodeproj`, choose your Team under Signing & Capabilities, pick the iPad and press Run.
+
 ## Tests
 
 ```bash

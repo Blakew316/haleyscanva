@@ -85,7 +85,16 @@ export function popover(anchor, content, cls = '') {
   return pop;
 }
 
+/** True inside the iPad app, which saves files through the system share sheet. */
+export const inApp = () => !!window.webkit?.messageHandlers?.lilacSave;
+
 export function download(blob, name) {
+  if (inApp()) {
+    const r = new FileReader();
+    r.onload = () => window.webkit.messageHandlers.lilacSave.postMessage({ name, mime: blob.type, data: String(r.result).split(',')[1] || '' });
+    r.readAsDataURL(blob);
+    return;
+  }
   const a = h('a', { href: URL.createObjectURL(blob), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
