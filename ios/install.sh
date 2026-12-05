@@ -73,7 +73,7 @@ APP="$BUILD/Build/Products/Release-iphoneos/LilacStudio.app"
 [ -d "$APP" ] || fail "The build didn't finish. Open ios/LilacStudio.xcodeproj in Xcode, pick your Team under Signing & Capabilities, and press Run to see the reason."
 
 # 5. Install and open.
-say "Installing on $NAME…"
+say "Installing on ${NAME}…"
 xcrun devicectl device install app --device "$UDID" "$APP"
 xcrun devicectl device process launch --device "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
 say "Done. Lilac Studio is on $NAME."
