@@ -53,10 +53,10 @@ async function showHome() {
       ['Open', '', () => openDesign(d.id)],
       ['Rename…', '', async () => { const n = await promptSheet({ title: 'Rename design', value: d.name, action: 'Rename' }); if (n) { await store.designs.put({ ...d, name: n }); showHome(); } }],
       ['Duplicate', '', async () => { await store.designs.put({ ...d, id: uid(), name: `${d.name} copy`, updated: Date.now() }); showHome(); }],
-      ['Save as Template', '', async () => { await store.templates.put({ id: uid(), name: d.name, w: d.w, h: d.h, objects: d.objects, thumb: d.thumb, created: Date.now() }); S.myTemplates = await store.templates.list(); toast('Saved to My templates.'); showHome(); }],
+      ['Save as Template', '', async () => { await store.templates.put({ id: uid(), name: d.name, w: d.w, h: d.h, objects: d.objects, thumb: d.thumb, created: Date.now() }); S.myTemplates = await store.templates.list(); toast('Saved'); showHome(); }],
       ['Save Design File…', '', () => download(new Blob([JSON.stringify({ app: 'lilac-studio', kind: 'design', name: d.name, w: d.w, h: d.h, objects: d.objects })], { type: 'application/json' }), `${d.name}.lilac`)],
       null,
-      ['Delete…', '', async () => { if (await confirmSheet({ title: `Delete “${d.name}”?`, sub: 'This design will be removed from this device. You can’t undo this.', action: 'Delete' })) { await store.designs.delete(d.id); showHome(); } }],
+      ['Delete…', '', async () => { if (await confirmSheet({ title: `Delete “${d.name}”?`, sub: 'This can’t be undone.', action: 'Delete' })) { await store.designs.delete(d.id); showHome(); } }],
     ], r.right - 200, r.bottom + 4);
   };
 
@@ -80,13 +80,12 @@ async function showHome() {
         h('button', { class: 'icon-btn', title: 'Keyboard shortcuts', 'aria-label': 'Keyboard shortcuts', html: icon('help'), onclick: shortcutsSheet }))),
     h('div', { class: 'home-scroll' }, h('div', { class: 'home-inner' },
       h('section', { class: 'hero' },
-        h('h1', {}, `Good ${part}, `, nameEl, '.'),
-        h('p', {}, 'What would you like to make today?')),
+        h('h1', {}, `Good ${part}, `, nameEl, '.')),
       h('section', {},
         h('h2', {}, 'Start a new design'),
         h('div', { class: 'presets' },
           PRESETS.map(presetCard),
-          h('button', { class: 'preset custom', onclick: async () => { const s = await sizeSheet({ title: 'Custom size', sub: 'Choose the exact size of your design in pixels.' }); if (s) newDesign({ name: 'Untitled design', ...s }); } },
+          h('button', { class: 'preset custom', onclick: async () => { const s = await sizeSheet({ title: 'Custom size' }); if (s) newDesign({ name: 'Untitled design', ...s }); } },
             h('span', { class: 'preset-art' }, h('span', { class: 'preset-plus', html: icon('plus', 22) })),
             h('span', { class: 'preset-name' }, 'Custom size'), h('span', { class: 'preset-size' }, 'Any width × height')))),
       h('section', {}, h('h2', {}, 'Start from a template'), tplHost),
@@ -95,7 +94,7 @@ async function showHome() {
           h('button', { class: 'btn small', onclick: openDesignFile }, 'Open design file…')),
         designs.length
           ? h('div', { class: 'designs' }, designs.map(designCard))
-          : h('div', { class: 'empty' }, h('span', { class: 'empty-art', html: logo(44) }), h('p', {}, 'Your designs will appear here.'), h('p', { class: 'muted' }, 'Everything saves automatically on this device.')))))));
+          : h('div', { class: 'empty' }, h('span', { class: 'empty-art', html: logo(44) }), h('p', {}, 'No designs yet')))))));
 }
 
 async function openDesignFile() {
@@ -207,12 +206,11 @@ async function showEditor(doc, template) {
   $.shadow = h('div', { class: 'page-shadow' });
   $.modebar = h('div', { class: 'modebar', hidden: true });
   $.selbar = h('div', { class: 'selbar', hidden: true, role: 'toolbar', 'aria-label': 'Selection' });
-  $.hint = h('div', { class: 'empty-hint', hidden: true }, h('strong', {}, 'A fresh page'), 'Add text, a photo or an element from the left, or pick a template.');
   $.zoomLabel = h('button', { class: 'zoom-label', title: 'Zoom', 'aria-label': 'Zoom options', onclick: (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     popMenu([['Fit Page', `${CMD}0`, () => ed().fit()], ['50%', '', () => ed().zoomTo(0.5)], ['100%', `${CMD}1`, () => ed().zoomTo(1)], ['200%', '', () => ed().zoomTo(2)]], r.left - 60, r.top - 150);
   } }, '100%');
-  $.stage = h('main', { class: 'stage' }, $.shadow, $.canvas, $.hint, $.selbar, $.modebar,
+  $.stage = h('main', { class: 'stage' }, $.shadow, $.canvas, $.selbar, $.modebar,
     h('div', { class: 'zoomctl' },
       h('button', { class: 'icon-btn', title: `Zoom out (${CMD}−)`, 'aria-label': 'Zoom out', html: icon('minus', 16), onclick: () => ed().zoomBy(1 / 1.25) }),
       $.zoomLabel,
@@ -281,7 +279,6 @@ function refreshToolbar() {
   S.design.w = ed().w;
   S.design.h = ed().h;
   $.size.textContent = `${ed().w} × ${ed().h} px`;
-  $.hint.hidden = ed().objects().length > 0;
 }
 
 // ---------- saving ----------
@@ -301,17 +298,17 @@ async function saveNow() {
   } catch (err) {
     console.error(err);
     if (S.$.status) S.$.status.textContent = 'Couldn’t save';
-    toast('This design couldn’t be saved. The device may be out of space.');
+    toast('Couldn’t save');
   }
 }
 
 async function resizeDesign() {
-  const s = await sizeSheet({ title: 'Resize design', sub: 'Your artwork is scaled and centered to fit the new size.', w: ed().w, h: ed().h, action: 'Resize' });
+  const s = await sizeSheet({ title: 'Resize design', w: ed().w, h: ed().h, action: 'Resize' });
   if (s && (s.w !== ed().w || s.h !== ed().h)) ed().resizeDoc(s.w, s.h);
 }
 
 async function saveTemplate() {
-  const name = await promptSheet({ title: 'Save as template', sub: 'Keeps a reusable copy of this design under My templates.', value: S.design.name, action: 'Save' });
+  const name = await promptSheet({ title: 'Save as template', value: S.design.name, action: 'Save' });
   if (!name) return;
   ed().deselect();
   await store.templates.put({ id: uid(), name, w: ed().w, h: ed().h, objects: ed().serialize(), thumb: ed().thumb(), created: Date.now() });
@@ -319,7 +316,7 @@ async function saveTemplate() {
   S.prefs.tplCat = 'Mine';
   S.tab = 'templates';
   setPanel(true);
-  toast('Saved to My templates.');
+  toast('Saved');
 }
 
 // ---------- photos ----------
@@ -363,7 +360,7 @@ async function addFiles(files, at, place = true) {
     }
   }
   store.protect();
-  if (n && !place) toast(`${n} photo${n === 1 ? '' : 's'} added to Uploads. Tap one to place it.`);
+  if (n && !place) toast(`${n} added`);
   if (S.tab === 'photo' || S.tab === 'bg') renderPanel();
 }
 
@@ -404,7 +401,7 @@ function commands() {
     c('Text', 'Change Font…', () => { S.inspTab.text = 'Text'; setInsp(true); renderInspector(); S.$.inspector.querySelector('.font-btn')?.click(); }, '', text, 'typeface'),
     ...TEXT_EFFECTS.map(([id, l]) => c('Text', `Effect: ${l}`, () => { ed().setEffect(id); renderInspector(); }, '', text, 'shadow outline glow')),
     c('Photo', 'Crop', () => ed().startCrop(), '', image, 'cut trim'),
-    c('Photo', 'Remove Background', async () => { const n = await ed().bake(o, (d, w, hh) => autoBackground(d, w, hh, S.cut.tol / 100)); if (!n) toast('No plain background found. Try Tap photo to erase.'); }, '', image, 'cut out cutout erase'),
+    c('Photo', 'Remove Background', async () => { const n = await ed().bake(o, (d, w, hh) => autoBackground(d, w, hh, S.cut.tol / 100)); if (!n) toast('No plain background found'); }, '', image, 'cut out cutout erase'),
     c('Photo', 'Erase or Fill an Area…', () => { S.inspTab.image = 'Photo'; setInsp(true); renderInspector(); }, '', image, 'cut out cutout paint bucket recolor magic'),
     c('Photo', 'Cut to Shape…', () => { S.inspTab.image = 'Photo'; setInsp(true); renderInspector(); }, '', image, 'mask frame circle heart'),
     c('Photo', 'Adjust Brightness, Contrast and Color…', () => { S.inspTab.image = 'Adjust'; setInsp(true); renderInspector(); }, '', image, 'edit saturation blur sharpen'),
@@ -590,6 +587,22 @@ window.addEventListener('resize', () => {
 window.addEventListener('pagehide', () => { saveNow(); });
 window.addEventListener('beforeunload', () => { saveNow(); });
 document.addEventListener('visibilitychange', () => document.hidden && saveNow());
+
+// Keep fields and sheets above the on-screen keyboard.
+const vv = window.visualViewport;
+if (vv) {
+  const fit = () => {
+    const kb = Math.max(0, Math.round(innerHeight - vv.height));
+    const up = kb > 40;
+    document.documentElement.style.setProperty('--kb', `${up ? kb : 0}px`);
+    if (!up) return;
+    window.scrollTo(0, 0);
+    const a = document.activeElement;
+    if (a && a !== document.body && !a.dataset.fabric && !a.closest('dialog')) requestAnimationFrame(() => a.scrollIntoView({ block: 'center' }));
+  };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', () => { if (vv.offsetTop) window.scrollTo(0, 0); });
+}
 
 // ---------- start ----------
 S.fn.reload = async () => { await loadState(); await showHome(); };

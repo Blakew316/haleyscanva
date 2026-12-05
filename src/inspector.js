@@ -65,7 +65,7 @@ function arrangeTab(o, kind) {
       row(tbtn('duplicate', 'Duplicate', () => ed().duplicate()),
         tbtn(o.locked ? 'lock' : 'unlock', o.locked ? 'Unlock' : 'Lock', () => ed().toggleLock(), { 'aria-pressed': String(!!o.locked) }),
         h('button', { class: 'btn small danger-text', onclick: () => ed().remove() }, h('span', { html: icon('trash', 15) }), 'Delete')),
-      row(tbtn('copy', 'Copy style', () => { ed().copyStyle(); toast('Style copied. Select something else and choose Paste style.'); again(); }),
+      row(tbtn('copy', 'Copy style', () => { ed().copyStyle(); toast('Style copied'); again(); }),
         tbtn(null, 'Paste style', () => ed().pasteStyle(), { disabled: !ed().style }))),
   ];
 }
@@ -155,7 +155,7 @@ function startPick(img) {
     const n = await ed().bake(img, (d, w, hh) => magic(d, w, hh, { ...px, tol: S.cut.tol / 100, contiguous: S.cut.contiguous, fill: fill ? hexToRgb(S.cut.color) : null }));
     if (!n) toast('Nothing to change there.');
   }, img);
-  S.fn.modebar(fill ? 'Tap an area of the photo to fill it with color' : 'Tap an area of the photo to erase it', stopPick);
+  S.fn.modebar(fill ? 'Tap to fill' : 'Tap to erase', stopPick);
   again();
 }
 
@@ -174,13 +174,13 @@ function photoTab(o) {
         MASKS.map((id) => { const s = SHAPES.find((q) => q.id === id); return h('button', { class: 'mask', title: s.name, 'aria-label': `Cut to ${s.name}`, 'aria-pressed': String(o.mask === id), 'data-mask': id, onclick: () => ed().setMask(id), html: S.fn.shapeSvg(s, 26) }); })),
       !o.mask && slider('Corners', 0, 100, 1, ed().radiusOf(o), (v, f) => ed().setRadius(v, f), (v) => `${v}%`)),
     section('Cut out & recolor',
-      tbtn('wand', 'Remove background', () => bake((d, w, hh) => autoBackground(d, w, hh, c.tol / 100), 'No plain background found. Try tapping it instead.'), { class: 'btn small wide', 'data-k': 'auto-bg' }),
+      tbtn('wand', 'Remove background', () => bake((d, w, hh) => autoBackground(d, w, hh, c.tol / 100), 'No plain background found'), { class: 'btn small wide', 'data-k': 'auto-bg' }),
       segText([['erase', 'Erase'], ['fill', 'Fill with color']], c.mode, (v) => { c.mode = v; if (c.on) { stopPick(); startPick(o); } again(); }),
       c.mode === 'fill' && miniColors(c.color, (v) => { c.color = v; }),
       slider('Tolerance', 1, 60, 1, c.tol, (v) => { c.tol = v; }, (v) => `${v}%`),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: c.contiguous, onchange: (e) => (c.contiguous = e.target.checked) }), 'Only the area I tap'),
       h('button', { class: `btn small wide ${c.on ? 'primary' : ''}`, 'data-k': 'pick', onclick: () => (c.on ? stopPick() : startPick(o)) }, h('span', { html: icon(c.mode === 'fill' ? 'bucket' : 'eraser', 15) }), c.on ? 'Done' : c.mode === 'fill' ? 'Tap photo to fill' : 'Tap photo to erase'),
-      h('p', { class: 'hint' }, 'Works best where the area is one plain color. Raise Tolerance to catch more shades. Undo steps back one tap at a time.')),
+    ),
     section('Color the whole photo',
       miniColors(tint.color, (v, f) => ed().setFx({ tint: { color: v, alpha: tint.alpha || 0.5 } }, f)),
       slider('Strength', 0, 100, 1, Math.round(tint.alpha * 100), (v, f) => ed().setFx({ tint: { color: tint.color, alpha: v / 100 } }, f), (v) => `${v}%`),
@@ -212,14 +212,8 @@ function designInspector() {
       row(tbtn('bg', 'Change background', () => S.fn.openTab('bg')), tbtn('star', 'Save as template', () => S.fn.saveTemplate()))),
     section('Colors in this design',
       cols.length ? h('div', { class: 'sw-grid doc-colors' }, cols.slice(0, 16).map((c) => h('button', { class: 'sw', style: `background:${c}`, title: `Change ${c} everywhere`, 'aria-label': `Change ${c} everywhere`, 'data-color': c,
-        onclick: (e) => popover(e.currentTarget, [h('h4', {}, 'Change this color everywhere'), colorField(c, (to, final) => { if (final && to && to !== c) { const n = ed().replaceColor(c, to); closePopovers(); toast(`Changed in ${n} place${n === 1 ? '' : 's'}.`); } }, { after: () => {} })], 'color-pop') })))
-        : h('p', { class: 'hint' }, 'Colors you use will appear here.'),
-      cols.length ? h('p', { class: 'hint' }, 'Tap a color to change it everywhere at once.') : null),
-    section('Tips', h('ul', { class: 'tips' },
-      h('li', {}, 'Select anything to see its options here.'),
-      h('li', {}, 'Press ', h('kbd', {}, `${CMD}K`), ' to search every tool.'),
-      h('li', {}, 'Scroll to move around. Pinch, or hold ', h('kbd', {}, isMac ? '⌘' : 'Ctrl'), ' and scroll, to zoom.'),
-      h('li', {}, 'Right-click (or touch and hold) for more options.'))),
+        onclick: (e) => popover(e.currentTarget, [colorField(c, (to, final) => { if (final && to && to !== c) { const n = ed().replaceColor(c, to); closePopovers(); toast(`Changed in ${n} place${n === 1 ? '' : 's'}.`); } }, { after: () => {} })], 'color-pop') })))
+        : null),
   ];
 }
 
@@ -228,7 +222,7 @@ export function renderInspector() {
   if (!ed() || !$.inspector) return;
   S.fn.selbar?.();
   if (ed().cropping) {
-    $.inspector.replaceChildren(h('div', { class: 'insp-head' }, 'Crop'), section(null, h('p', { class: 'hint' }, 'Drag the handles to choose what to keep, or drag inside the box to move it. Pick a shape below the page to lock the proportions. Press Return when you’re done.')));
+    $.inspector.replaceChildren(h('div', { class: 'insp-head' }, 'Crop'));
     return;
   }
   const o = ed().active();

@@ -2,7 +2,7 @@ import UIKit
 import WebKit
 
 /// Shows the Lilac Studio editor from the app bundle and hands exported files to the share sheet.
-final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate {
+final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, UIScrollViewDelegate {
     private static let scheme = "lilac"
     private static let saveMessage = "lilacSave"
     private var webView: WKWebView!
@@ -20,6 +20,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         webView.scrollView.backgroundColor = UIColor(named: "LaunchBackground")
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.delegate = self
         #if DEBUG
         if #available(iOS 16.4, *) { webView.isInspectable = true }
         #endif
@@ -32,6 +33,11 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
     }
 
     override var prefersHomeIndicatorAutoHidden: Bool { false }
+
+    /// The editor lays itself out above the keyboard, so the page itself must never slide.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView.contentOffset != .zero { scrollView.contentOffset = .zero }
+    }
 
     // MARK: Saving and sharing
 

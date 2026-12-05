@@ -33,7 +33,7 @@ export function sheet(build, cls = '') {
 
 export function confirmSheet({ title, sub, action, danger = true }) {
   return sheet((close) => h('div', {},
-    h('h2', {}, title), h('p', { class: 'sheet-sub' }, sub),
+    h('h2', {}, title), sub && h('p', { class: 'sheet-sub' }, sub),
     h('div', { class: 'sheet-actions' },
       h('button', { class: 'btn', onclick: () => close(false), autofocus: true }, 'Cancel'),
       h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => close(true) }, action))));

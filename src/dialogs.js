@@ -31,12 +31,6 @@ export function sizeSheet({ title, sub, w = 1200, h: hh = 800, action = 'Create'
 
 // ---------- export ----------
 const FORMATS = [['png', 'PNG'], ['jpeg', 'JPG'], ['pdf', 'PDF'], ['svg', 'SVG']];
-const ABOUT = {
-  png: 'Sharp edges and text. Best for banners, logos and anything for the web. Can have a transparent background.',
-  jpeg: 'Smaller files. Best for photos and for sending by email or message.',
-  pdf: 'Best for printing and for sending to a print shop. One page at the exact print size.',
-  svg: 'Shapes and text stay perfectly sharp at any size. Best for logos and for editing in other design apps.',
-};
 const safeName = (n) => n.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'design';
 
 export function exportSheet() {
@@ -55,7 +49,7 @@ export function exportSheet() {
     const run = async (then) => {
       root.classList.add('busy');
       await new Promise((r) => setTimeout(r, 30));
-      try { remember(); await then(await exportDesign(ed, settings())); } catch (err) { console.error(err); toast('That size is too large for this device. Try a smaller size.'); }
+      try { remember(); await then(await exportDesign(ed, settings())); } catch (err) { console.error(err); toast('Too large for this device'); }
       root.classList.remove('busy');
     };
     const name = () => `${safeName(S.design.name)}.${EXT[o.format]}`;
@@ -74,23 +68,22 @@ export function exportSheet() {
             h('div', { class: `export-thumb${o.transparent && (o.format === 'png' || o.format === 'svg') ? ' clear' : ''}` }, h('img', { src: preview, alt: 'Preview of the design', style: o.grey ? 'filter:grayscale(1)' : '' })),
             h('p', { class: 'export-info', 'data-k': 'export-info' }, `${width} × ${height()} px`, raster ? h('span', {}, `Prints at ${inches(width)} × ${inches(height())} in`) : h('span', {}, 'Scales to any size'))),
           h('div', { class: 'export-opts' },
-            h('h4', {}, 'File type'), segText(FORMATS, o.format, (v) => { o.format = v; draw(); }), h('p', { class: 'hint' }, ABOUT[o.format]),
+            h('h4', {}, 'File type'), segText(FORMATS, o.format, (v) => { o.format = v; draw(); }),
             h('h4', {}, 'Size'),
             h('div', { class: 'chips' }, [0.5, 1, 2, 3, 4].map((s) => h('button', { class: 'chip', 'aria-pressed': String(Math.abs(scale - s) < 0.005), 'data-scale': s, onclick: () => { width = ed.w * s; draw(); } }, `${s}×`))),
             h('div', { class: 'size-fields compact' }, h('label', { for: 'ex-w' }, 'Width', wIn), h('span', { class: 'times' }, '×'), h('label', { for: 'ex-h' }, 'Height', hIn), h('span', { class: 'unit' }, 'px')),
-            raster && width >= cap() ? h('p', { class: 'hint warn' }, 'This is the largest size this device can export.') : null,
+            raster && width >= cap() ? h('p', { class: 'hint warn' }, 'Maximum size for this device') : null,
             raster && [h('h4', {}, 'Resolution'),
               h('select', { class: 'select', 'aria-label': 'Resolution', id: 'ex-dpi', onchange: (e) => { o.dpi = +e.target.value; draw(); } },
-                [[72, '72 DPI — screens'], [96, '96 DPI — web (standard)'], [150, '150 DPI — home printing'], [300, '300 DPI — professional printing']].map(([v, l]) => h('option', { value: v, selected: v === o.dpi }, l))),
-              h('p', { class: 'hint' }, 'DPI sets how large the file prints. For a sharper print, choose a larger Size above.')],
+                [[72, '72 DPI'], [96, '96 DPI'], [150, '150 DPI'], [300, '300 DPI']].map(([v, l]) => h('option', { value: v, selected: v === o.dpi }, l))),],
             (o.format === 'jpeg' || o.format === 'pdf') && [h('h4', {}, 'Quality'), slider('Quality', 40, 100, 1, o.quality, (v) => { o.quality = v; }, (v) => `${v}%`)],
             h('h4', {}, 'Color'), segText([[false, 'Full color'], [true, 'Grayscale']], o.grey, (v) => { o.grey = v; draw(); }),
             (o.format === 'png' || o.format === 'svg') && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: o.transparent, id: 'ex-clear', onchange: (e) => { o.transparent = e.target.checked; draw(); } }), 'Transparent background'))),
         h('div', { class: 'sheet-actions' },
           h('button', { class: 'btn', onclick: () => { remember(); close(null); } }, 'Cancel'),
-          o.format === 'png' && window.ClipboardItem && !inApp() && h('button', { class: 'btn', 'data-k': 'copy', onclick: () => run(async (blob) => { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Copied. Paste it anywhere.'); close(true); }) }, h('span', { html: icon('copy', 15) }), 'Copy'),
+          o.format === 'png' && window.ClipboardItem && !inApp() && h('button', { class: 'btn', 'data-k': 'copy', onclick: () => run(async (blob) => { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Copied'); close(true); }) }, h('span', { html: icon('copy', 15) }), 'Copy'),
           canShare && h('button', { class: 'btn', onclick: () => run(async (blob) => { try { await navigator.share({ files: [new File([blob], name(), { type: blob.type })] }); close(true); } catch { /* she closed the share sheet */ } }) }, h('span', { html: icon('share', 15) }), 'Share'),
-          h('button', { class: 'btn primary', 'data-k': 'download', onclick: () => run(async (blob) => { download(blob, name()); if (!inApp()) toast(isTouch() ? 'Saved. Look in Files or your Downloads.' : 'Saved to your Downloads folder.'); close(true); }) }, inApp() ? 'Save or Share…' : 'Download')));
+          h('button', { class: 'btn primary', 'data-k': 'download', onclick: () => run(async (blob) => { download(blob, name()); if (!inApp()) toast('Saved'); close(true); }) }, inApp() ? 'Save or Share…' : 'Download')));
     };
     draw();
     return root;
@@ -110,7 +103,7 @@ export function palette() {
       list.replaceChildren(...(shown.length ? shown.flatMap((c, i) => {
         const head = c.group !== group ? [h('div', { class: 'pal-group' }, (group = c.group))] : [];
         return [...head, h('button', { role: 'option', 'aria-selected': String(i === idx), class: 'pal-item', onclick: () => run(c), onpointermove: () => { if (idx !== i) { idx = i; mark(); } } }, h('span', {}, c.label), c.keys && !isTouch() && h('kbd', {}, c.keys))];
-      }) : [h('p', { class: 'hint' }, 'Nothing matches. Try another word, like “crop”, “font” or “background”.')]));
+      }) : [h('p', { class: 'hint' }, 'No results')]));
     };
     const mark = () => [...list.querySelectorAll('.pal-item')].forEach((el, i) => { el.setAttribute('aria-selected', String(i === idx)); if (i === idx) el.scrollIntoView({ block: 'nearest' }); });
     const input = h('input', { class: 'field pal-input', type: 'search', placeholder: 'Search tools, templates and commands', 'aria-label': 'Search tools',
@@ -137,7 +130,6 @@ export function shortcutsSheet() {
   ];
   return sheet((close) => h('div', {},
     h('h2', {}, 'Keyboard shortcuts'),
-    h('p', { class: 'sheet-sub' }, 'On iPad, every tool is also in the panels, the bar above a selection, and touch-and-hold menus.'),
     h('div', { class: 'keys' }, groups.map(([name, rows]) => h('section', {}, h('h4', {}, name), h('dl', {}, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))))),
     h('div', { class: 'sheet-actions' }, h('button', { class: 'btn primary', onclick: () => close(null), autofocus: true }, 'Done'))), 'wide');
 }
@@ -145,24 +137,19 @@ export function shortcutsSheet() {
 // ---------- safekeeping ----------
 export async function backupSheet() {
   const app = inApp();
-  const safe = app || (await store.protect());
-  const used = await store.usage();
+  store.protect();
   const counts = { designs: (await store.designs.list()).length, templates: S.myTemplates.length, assets: S.assets.length };
+  const n = (c, w) => `${c} ${w}${c === 1 ? '' : 's'}`;
   const res = await sheet((close) => h('div', {},
-    h('h2', {}, 'Your saved work'),
-    h('p', { class: 'sheet-sub' }, `${counts.designs} design${counts.designs === 1 ? '' : 's'}, ${counts.templates} of your templates and ${counts.assets} uploaded photo${counts.assets === 1 ? '' : 's'} are saved on this device${used ? ` (${(used / 1048576).toFixed(1)} MB)` : ''}. Everything saves automatically as you work.`),
-    h('div', { class: `safe ${safe ? 'yes' : ''}` }, h('span', { html: icon('shield', 18) }),
-      app ? 'Your work is stored inside the app on this iPad. Deleting the app deletes it, so keep a backup file.'
-        : safe ? 'This device has agreed to keep your work until you remove it yourself.'
-        : 'To be sure this device never clears your work, add Lilac Studio to the Dock (Mac: File → Add to Dock) or Home Screen (iPad: Share → Add to Home Screen), and keep a backup file.'),
-    h('p', { class: 'sheet-sub' }, 'A backup file holds all of it. Keep one somewhere safe, or use it to move your work to another Mac or iPad.'),
+    h('h2', {}, 'Saved work'),
+    h('p', { class: 'sheet-sub' }, `${n(counts.designs, 'design')} · ${n(counts.templates, 'template')} · ${n(counts.assets, 'photo')}`),
     h('div', { class: 'sheet-actions' },
       h('button', { class: 'btn', onclick: () => close(null) }, 'Done'),
-      h('button', { class: 'btn', 'data-k': 'restore', onclick: () => close('restore') }, 'Restore from backup…'),
-      h('button', { class: 'btn primary', 'data-k': 'backup', onclick: () => close('backup') }, app ? 'Save backup…' : 'Download backup'))));
+      h('button', { class: 'btn', 'data-k': 'restore', onclick: () => close('restore') }, 'Restore backup'),
+      h('button', { class: 'btn primary', 'data-k': 'backup', onclick: () => close('backup') }, 'Save backup'))), 'backup');
   if (res === 'backup') {
     download(new Blob([JSON.stringify(await store.backup())], { type: 'application/json' }), `Lilac Studio backup ${new Date().toISOString().slice(0, 10)}.lilacbackup`);
-    if (!app) toast('Backup saved to your Downloads.');
+    if (!app) toast('Backup saved');
   }
   if (res === 'restore') {
     const [f] = await pickFile('.lilacbackup,.json,application/json');

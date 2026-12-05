@@ -9,9 +9,15 @@ import { slider, segText, swatch, colorField, tbtn } from './controls.js';
 
 const ed = () => S.ed;
 const thumbs = new Map();
+let queue = Promise.resolve();
 
 export const templateThumb = (t) => {
-  if (!thumbs.has(t.id)) thumbs.set(t.id, renderTemplateThumb(t));
+  if (!thumbs.has(t.id)) {
+    // One at a time, with a breath between, so the screen stays responsive while they draw.
+    const p = queue.then(() => new Promise((r) => setTimeout(r))).then(() => renderTemplateThumb(t));
+    queue = p.catch(() => {});
+    thumbs.set(t.id, p);
+  }
   return thumbs.get(t.id);
 };
 
@@ -37,14 +43,14 @@ const add = (fn) => async (...a) => { await fn(...a); added(); };
 export function templateGrid(cat, onPick, cls = 'grid2') {
   const mine = S.myTemplates.map((t) => ({ ...t, mine: true }));
   const list = cat === 'Mine' ? mine : cat === 'All' ? [...mine, ...TEMPLATES] : TEMPLATES.filter((t) => t.cat === cat);
-  if (!list.length) return h('p', { class: 'hint' }, 'Templates you save will appear here. Open a design and choose “Save as template”.');
+  if (!list.length) return h('p', { class: 'hint' }, 'None yet');
   return h('div', { class: cls }, list.map((t) => h('div', { class: 'tpl-wrap' },
     h('button', { class: 'tpl', 'data-tpl': t.id, onclick: () => onPick(t) },
       h('span', { class: 'tpl-thumb' }, t.mine ? h('img', { src: t.thumb, alt: '', draggable: false }) : lazyImg(templateThumb(t), '')),
       h('span', { class: 'tpl-name' }, t.name, t.mine && h('em', {}, 'Mine'))),
     t.mine && h('button', { class: 'icon-btn tiny tpl-del', title: 'Delete template', 'aria-label': `Delete template ${t.name}`, html: icon('trash', 14),
       onclick: async () => {
-        if (!(await confirmSheet({ title: `Delete the template “${t.name}”?`, sub: 'Designs you already made from it are not affected.', action: 'Delete' }))) return;
+        if (!(await confirmSheet({ title: `Delete the template “${t.name}”?`, action: 'Delete' }))) return;
         await store.templates.delete(t.id);
         S.myTemplates = S.myTemplates.filter((x) => x.id !== t.id);
         S.fn.refreshLibraries();
@@ -61,10 +67,10 @@ async function saveBackground() {
   const spec = fillSpecOf(ed().bg);
   if (!spec) return;
   const k = JSON.stringify(spec);
-  if (S.myBackgrounds.some((b) => JSON.stringify(b) === k)) { toast('That background is already saved.'); return; }
+  if (S.myBackgrounds.some((b) => JSON.stringify(b) === k)) { toast('Already saved'); return; }
   S.myBackgrounds = [spec, ...S.myBackgrounds].slice(0, 40);
   await store.set('myBackgrounds', S.myBackgrounds);
-  toast('Saved to My backgrounds.');
+  toast('Saved');
   renderPanel();
 }
 
@@ -75,7 +81,6 @@ function backgroundPanel() {
   const pal = PATTERN_PALETTES[patPalette];
   return [
     h('h3', {}, 'Background'),
-    h('p', { class: 'hint' }, 'Applies to the whole page and keeps everything else in place. Works on any template.'),
     S.myBackgrounds.length ? [h('h4', {}, 'My backgrounds'),
       h('div', { class: 'sw-grid bgs' }, S.myBackgrounds.map((b, i) => h('div', { class: 'bg-wrap' },
         swatch(b, `Saved background ${i + 1}`, cur, () => set(b), 'tile'),
@@ -116,7 +121,7 @@ export function applyDraw() {
   const [r, g, bl] = [1, 3, 5].map((i) => parseInt(d.color.slice(i, i + 2), 16));
   const scale = Math.max(ed().w, ed().h) / 1000;
   ed().setDraw({ color: `rgba(${r},${g},${bl},${b.alpha})`, size: Math.max(1, d.size * b.mult * scale) });
-  S.fn.modebar(`Drawing with the ${b.name.toLowerCase()}. Use two fingers to move the page.`, () => { S.drawOn = false; applyDraw(); renderPanel(); });
+  S.fn.modebar(b.name, () => { S.drawOn = false; applyDraw(); renderPanel(); });
 }
 
 function drawPanel() {
@@ -131,7 +136,6 @@ function drawPanel() {
     colorField(d.color, (c, final) => { if (c) { d.color = c; if (final) { savePrefs(); applyDraw(); } } }, { after: () => renderPanel() }),
     h('h4', {}, 'Size'),
     slider('Thickness', 1, 40, 1, d.size, (v, final) => { d.size = v; if (final) { savePrefs(); applyDraw(); } }),
-    h('p', { class: 'hint' }, 'Each stroke becomes its own layer, so you can move, recolor or delete it afterwards.'),
   ];
 }
 
@@ -154,8 +158,7 @@ function layersPanel() {
       h('button', { class: 'icon-btn tiny', title: 'Move down', 'aria-label': 'Move layer down', disabled: i === objs.length - 1, html: icon('down', 13), onclick: () => ed().moveLayer(o, i + 1) }),
       h('button', { class: 'icon-btn tiny keep', title: o.locked ? 'Unlock' : 'Lock', 'aria-label': o.locked ? 'Unlock layer' : 'Lock layer', 'aria-pressed': String(!!o.locked), html: icon(o.locked ? 'lock' : 'unlock', 14), onclick: () => ed().toggleLock(o) }),
       h('button', { class: 'icon-btn tiny keep', title: o.visible ? 'Hide' : 'Show', 'aria-label': o.visible ? 'Hide layer' : 'Show layer', html: icon(o.visible ? 'eye' : 'eyeOff', 14), onclick: () => ed().toggleVisible(o) }))))
-      : h('p', { class: 'hint' }, 'Nothing on the page yet. Add text, a photo or an element to begin.'),
-    objs.length > 1 ? h('p', { class: 'hint' }, 'The top of the list is the front of the page. Drag a row, or use the arrows, to reorder.') : null,
+      : null,
   ];
 }
 
@@ -164,7 +167,6 @@ function uploadsPanel() {
   return [
     h('h3', {}, 'Uploads'),
     h('button', { class: 'btn primary wide', 'data-k': 'upload', onclick: async () => S.fn.addFiles(await pickFile('image/*', true), null, false) }, h('span', { html: icon('upload', 16) }), 'Upload photos'),
-    h('p', { class: 'hint' }, `Everything you upload is kept here for all your designs. Tap one to add it to the page. You can also drag photos onto the page${matchMedia('(pointer: coarse)').matches ? '' : ` or paste with ${CMD}V`}.`),
     S.assets.length
       ? h('div', { class: 'grid2' }, S.assets.map((a) => h('div', { class: 'lib-wrap' },
         h('button', { class: 'lib', 'aria-label': `Add ${a.name} to the page`, title: a.name, 'data-asset': a.id, onclick: add(() => ed().addImage(a.url)) }, h('img', { src: a.url, alt: '', draggable: false, loading: 'lazy' })),
@@ -175,14 +177,14 @@ function uploadsPanel() {
             ['Use as Background', '', async () => { await ed().addImage(a.url); ed().setAsBackground(); added(); }],
             null,
             ['Remove from Uploads', '', async () => {
-              if (!(await confirmSheet({ title: 'Remove this photo from Uploads?', sub: 'Designs that already use it keep their copy.', action: 'Remove' }))) return;
+              if (!(await confirmSheet({ title: 'Remove this photo from Uploads?', action: 'Remove' }))) return;
               await store.assets.delete(a.id);
               S.assets = S.assets.filter((x) => x.id !== a.id);
               renderPanel();
             }],
           ], r.left, r.bottom + 4);
         } }))))
-      : h('div', { class: 'drop' }, h('span', { html: icon('photo', 26) }), 'Photos you upload are saved here'),
+      : h('div', { class: 'drop' }, h('span', { html: icon('photo', 26) }), 'No photos yet'),
   ];
 }
 
@@ -195,7 +197,6 @@ export function renderPanel() {
       h('h3', {}, 'Templates'),
       catChips(S.prefs.tplCat, (c) => { S.prefs.tplCat = c; savePrefs(); renderPanel(); }),
       tbtn('star', 'Save this design as a template', () => S.fn.saveTemplate(), { class: 'btn small wide', 'data-k': 'save-template' }),
-      h('p', { class: 'hint' }, 'Choosing a template replaces the current design. You can undo it.'),
       templateGrid(S.prefs.tplCat, add((t) => ed().applyTemplate(t)))],
     text: () => [
       h('h3', {}, 'Text'),
@@ -203,14 +204,14 @@ export function renderPanel() {
       h('h4', {}, 'Font styles'),
       h('div', { class: 'grid2' }, TEXT_COMBOS.map((s) => h('button', { class: 'combo', 'data-combo': s.label, onclick: add(() => ed().addText(s.spec)) },
         h('span', { class: 'combo-sample', style: s.css }, s.sample), h('span', { class: 'combo-name' }, s.font)))),
-      h('p', { class: 'hint' }, 'Double-click text on the page to edit it. Fonts, effects and colors are in the Format panel on the right.')],
+    ],
     shapes: () => [
       h('h3', {}, 'Elements'),
       h('h4', {}, 'Shapes'),
       h('div', { class: 'grid4' }, SHAPES.filter((s) => !s.group).map((s) => h('button', { class: 'shape', title: s.name, 'aria-label': `Add ${s.name}`, 'data-shape': s.id, onclick: add(() => ed().addShape(s.id)), html: shapeSvg(s) }))),
       h('h4', {}, 'Lines & arrows'),
       h('div', { class: 'grid4' }, SHAPES.filter((s) => s.group === 'lines').map((s) => h('button', { class: 'shape', title: s.name, 'aria-label': `Add ${s.name}`, 'data-shape': s.id, onclick: add(() => ed().addShape(s.id)), html: shapeSvg(s) }))),
-      h('p', { class: 'hint' }, 'To put a photo inside a shape, select the photo and choose Cut to shape.')],
+    ],
     photo: uploadsPanel,
     sticker: () => [
       h('h3', {}, 'Stickers'),
