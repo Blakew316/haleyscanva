@@ -1,0 +1,26 @@
+{
+  "name": "lilac-studio",
+  "version": "1.0.0",
+  "description": "A picture editor and banner maker for the Mac",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Blakew316/haleyscanva.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Blakew316/haleyscanva/issues"
+  },
+  "homepage": "https://github.com/Blakew316/haleyscanva#readme",
+  "dependencies": {
+    "fabric": "^6.9.1"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  },
+  "private": true,
+  "type": "module"
+}
