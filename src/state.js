@@ -13,6 +13,11 @@ export const S = {
   myTemplates: [], // templates she saved
   myBackgrounds: [], // backgrounds she saved
   recentColors: [],
+  recentFonts: [],
+  myColors: [], // colors she saved
+  folds: {}, // which sections of the color chooser are open
+  textStyle: null, // the font style new text is added in
+
   prefs: { export: { format: 'png', scale: 1, dpi: 96, quality: 92, transparent: false, grey: false }, tplCat: 'All', draw: { tool: 'pen', color: '#6a4bc4', size: 8 } },
   cut: { mode: 'erase', color: '#8e6fe0', tol: 18, contiguous: true, on: false },
   drawOn: false,
@@ -30,11 +35,18 @@ export function noteColor(c) {
   store.set('recentColors', S.recentColors).catch(() => {});
 }
 
+export function noteFont(label) {
+  S.recentFonts = [label, ...S.recentFonts.filter((x) => x !== label)].slice(0, 6);
+  store.set('recentFonts', S.recentFonts).catch(() => {});
+}
+
 export async function loadState() {
   const get = async (k, d) => { try { return (await store.get(k)) ?? d; } catch { return d; } };
   S.userName = await get('name', S.userName);
   S.recentColors = await get('recentColors', []);
   S.myBackgrounds = await get('myBackgrounds', []);
+  S.recentFonts = await get('recentFonts', []);
+  S.myColors = await get('myColors', []);
   const p = await get('prefs', {});
   S.prefs = { ...S.prefs, ...p, export: { ...S.prefs.export, ...(p.export || {}) }, draw: { ...S.prefs.draw, ...(p.draw || {}) } };
   try {

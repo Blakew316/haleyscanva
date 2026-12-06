@@ -16,7 +16,9 @@ let page;
 const ok = (cond, msg) => { if (!cond) throw new Error(msg || 'assertion failed'); };
 const eq = (a, b, msg) => ok(JSON.stringify(a) === JSON.stringify(b), `${msg || 'not equal'}: got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
 const near = (a, b, tol, msg) => ok(Math.abs(a - b) <= tol, `${msg || 'not near'}: got ${a}, expected ${b} ± ${tol}`);
+const ONLY = (process.env.ONLY || '').split(',').filter(Boolean); // e.g. ONLY=Text,Elements to run a few groups while working
 async function t(group, name, fn) {
+  if (ONLY.length && !ONLY.includes(group)) return;
   const before = errors.length;
   try {
     await fn();
@@ -26,6 +28,7 @@ async function t(group, name, fn) {
     results.push({ group, name, pass: false, err: String(e.message || e).split('\n')[0].slice(0, 300) });
     errors.length = before;
     await page.keyboard.press('Escape').catch(() => {});
+    if (process.env.VERBOSE) console.log(`  ✗ ${group}: ${name}\n      ${results.at(-1).err}`);
   }
 }
 const E = (fn, arg) => page.evaluate(fn, arg);
@@ -69,6 +72,7 @@ async function run() {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   page = await ctx.newPage();
+  if (process.env.TIMEOUT) page.setDefaultTimeout(+process.env.TIMEOUT);
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(URL);
@@ -81,16 +85,25 @@ async function run() {
     const b64 = await E((x) => { const c = document.createElement('canvas'); c.width = c.height = 200; const g = c.getContext('2d'); g.fillStyle = x ? '#ffe9a8' : '#fff'; g.fillRect(0, 0, 200, 200); g.fillStyle = '#e02020'; g.beginPath(); g.arc(60, 60, 40, 0, 7); g.fill(); g.fillStyle = '#2040e0'; g.fillRect(120, 120, 60, 60); return c.toDataURL('image/png').split(',')[1]; }, extra);
     fs.writeFileSync(file, Buffer.from(b64, 'base64'));
   }
-  const D = await E(() => { const d = __lilac.data; return { presets: d.PRESETS.map((p) => p.id), templates: d.TEMPLATES.map((x) => x.id), fonts: d.FONTS.map((f) => [f.label, f.family]), groups: d.FONT_GROUPS.length, weights: d.WEIGHTS.map((w) => w[0]), shapes: d.SHAPES.map((s) => s.id), masks: d.MASKS, stickers: d.STICKERS.length, effects: d.TEXT_EFFECTS.map((x) => x[0]), presetsFx: d.IMAGE_PRESETS.map((p) => p.name), adjust: d.IMAGE_ADJUST.map((a) => a[0]), crops: d.CROP_RATIOS.map((c) => c[0]), bgColors: d.BG_COLORS.length, bgGrads: d.BG_GRADIENTS.length, patterns: d.PATTERN_KINDS.length, palettes: d.PATTERN_PALETTES.length, cats: d.TEMPLATE_CATS, combos: d.TEXT_COMBOS.length }; });
+  const D = await E(() => { const d = __lilac.data; return { presets: d.PRESETS.map((p) => p.id), templates: d.TEMPLATES.map((x) => x.id), fonts: d.FONTS.map((f) => [f.label, f.family]), groups: d.FONT_GROUPS.length, weights: d.WEIGHTS.map((w) => w[0]), shapes: d.SHAPES.map((s) => s.id), masks: d.MASKS, stickers: d.STICKERS.length, effects: d.TEXT_EFFECTS.map((x) => x[0]), presetsFx: d.IMAGE_PRESETS.map((p) => p.name), adjust: d.IMAGE_ADJUST.map((a) => a[0]), crops: d.CROP_RATIOS.map((c) => c[0]), bgColors: d.BG_COLORS.length, bgGrads: d.BG_GRADIENTS.length, patterns: d.PATTERN_KINDS.length, palettes: d.PATTERN_PALETTES.length, cats: d.TEMPLATE_CATS, combos: d.TEXT_COMBOS.map((c) => c.label), comboGroups: d.COMBO_GROUPS, webFonts: d.FONTS.filter((f) => !f.system).map((f) => [f.label, f.family, f.weights]), palettes2: d.PALETTES.map((p) => p.name), blends: d.BLEND_MODES.map((b) => b[0]), frames: ['rect', 'rounded', ...d.MASKS.filter((m) => m !== 'rounded')], presetGroups: d.PRESET_GROUPS, grid: d.COLOR_GRID.flat().length, lines: d.SHAPES.filter((x) => x.group === 'lines').map((x) => x.id) }; });
 
   // ================= HOME =================
   await t('Home', 'shows every preset size plus custom size', async () => { eq(await page.locator('.preset').count(), D.presets.length + 1); });
+  await t('Home', 'size groups filter the list', async () => {
+    for (const g of D.presetGroups.filter((x) => x !== 'All')) { await page.click(`[data-size-group="${g}"]`); await settle(40); const n = await page.locator('.preset:not(.custom)').count(); ok(n > 0 && n < D.presets.length, `${g}: ${n}`); ok(await page.isVisible('.preset.custom'), 'custom size missing'); }
+    await page.click('[data-size-group="All"]'); await settle(40);
+  });
   await t('Home', 'shows every built-in template', async () => { eq(await page.locator('.home [data-tpl]').count(), D.templates.length); });
   await t('Home', 'template categories filter the list', async () => {
-    for (const c of D.cats.filter((x) => x !== 'All')) { await page.click(`.home .chip:text-is("${c}")`); ok((await page.locator('.home [data-tpl]').count()) > 0, `${c} is empty`); }
-    await page.click('.home .chip:text-is("All")');
+    for (const c of D.cats.filter((x) => x !== 'All')) { await page.click(`.home [aria-label="Template categories"] .chip:text-is("${c}")`); await settle(30); const shown = await page.locator('.home [data-tpl]').count(); ok(shown > 0 && shown < D.templates.length, `${c}: ${shown}`); }
+    await page.click('.home [aria-label="Template categories"] .chip:text-is("All")');
   });
-  await t('Home', 'template thumbnails render', async () => { await settle(1200); const n = await E(() => [...document.querySelectorAll('.home .tpl-thumb img')].filter((i) => i.naturalWidth > 10).length); eq(n, D.templates.length); });
+  await t('Home', 'template thumbnails render', async () => {
+    // thumbnails are drawn as they scroll into view
+    await E(async () => { for (const el of document.querySelectorAll('.home .tpl')) { el.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 25)); } });
+    await page.waitForFunction((n) => [...document.querySelectorAll('.home .tpl-thumb img')].filter((i) => i.naturalWidth > 10).length === n, D.templates.length, { timeout: 90000 });
+    await E(() => document.querySelector('.presets').scrollIntoView());
+  });
   await t('Home', 'custom size sheet validates and creates a design', async () => {
     await page.click('.preset.custom'); await page.fill('#sz-w', '10'); await page.click('.sheet button[type=submit]'); await settle(60);
     ok((await page.textContent('.sheet-err')).length > 5, 'no validation message');
@@ -109,28 +122,74 @@ async function run() {
     await t('Templates', `applies “${id}”`, async () => {
       await tab('templates');
       await page.click('.panel .chip:text-is("All")').catch(() => {});
-      await page.click(`.panel [data-tpl="${id}"]`); await settle(350);
+      await page.click(`.panel [data-tpl="${id}"]`); await settle(id.startsWith('g-') ? 220 : 350);
       const r = await E((tid) => { const e = __lilac.ed; const tp = __lilac.data.TEMPLATES.find((x) => x.id === tid); return { n: e.objects().length, w: e.w, h: e.h, tw: tp.w, th: tp.h, off: e.objects().filter((o) => { const b = o.getBoundingRect(); return b.left > e.w || b.top > e.h || b.left + b.width < 0 || b.top + b.height < 0; }).length }; }, id);
       ok(r.n > 0, 'no objects'); eq([r.w, r.h], [r.tw, r.th], 'page size'); eq(r.off, 0, 'objects off the page');
+      if (id.startsWith('g-')) eq(await E(() => __lilac.ed.objects().filter((o) => o.type === 'textbox' && (o.textLines.length !== o.text.split('\n').length || o.fontSize < 12 || o.left < -2 || o.top < -2 || o.left + o.width > __lilac.ed.w + 2 || o.top + o.height > __lilac.ed.h + 2)).map((o) => o.text.slice(0, 24))), [], 'text does not fit');
     });
   }
   await t('Templates', 'applying a template can be undone', async () => { const n = await count(); await page.click('[aria-label=Undo]'); await settle(300); await page.click('[aria-label=Redo]'); await settle(300); eq(await count(), n); });
 
   // ================= TEXT =================
   await newDesign();
-  await t('Text', 'adds heading, subheading and body', async () => { await tab('text'); for (const b of await page.$$('.panel .text-add')) { await b.click(); await settle(80); } eq(await count(), 3); });
-  await t('Text', `adds all ${D.combos} font-style presets`, async () => { const before = await count(); for (const b of await page.$$('.panel .combo')) { await b.click(); await settle(60); } eq(await count(), before + D.combos); });
+  await t('Text', 'adds heading, subheading and body', async () => { await tab('text'); for (let i = 0; i < 3; i++) { await page.click(`.panel .text-add >> nth=${i}`); await settle(120); } eq(await count(), 3); });
+  await t('Text', `none of the ${D.combos.length} font styles adds anything to the design`, async () => {
+    await E(() => __lilac.ed.select(null)); const before = await count(); let seen = 0;
+    for (const g of D.comboGroups) { await page.click(`.panel .chip:text-is("${g}")`); await settle(40); const shown = await page.locator('.panel .combo').count(); for (let i = 0; i < shown; i++) { await page.click(`.panel .combo >> nth=${i}`); await settle(15); seen++; } }
+    eq(seen, D.combos.length, 'styles shown'); eq(await count(), before, 'a font style added text');
+  });
+  await t('Text', 'a font style restyles the selected text and nothing else', async () => {
+    await selectKind('text'); await settle(); const before = await count();
+    const [txt, id] = await A(() => [__lilac.ed.active().text, __lilac.ed.active().id]);
+    await page.click('.panel .chip:text-is("Script")'); await settle(40); await page.click('.panel .combo >> nth=0'); await settle(200);
+    const want = await E(() => __lilac.data.TEXT_COMBOS.find((c) => c.group === 'Script'));
+    eq(await A(() => [__lilac.ed.active().id, __lilac.ed.active().fontFamily]), [id, want.font]); eq((await A(() => __lilac.ed.active().text)).toLowerCase(), txt.toLowerCase()); eq(await count(), before);
+    eq(await page.getAttribute('.panel .combo >> nth=0', 'aria-pressed'), 'true');
+  });
+  await t('Text', 'the chosen font style is used for the next text added, and can be switched off', async () => {
+    await E(() => __lilac.ed.select(null)); await settle(60);
+    await page.click('.panel .chip:text-is("Bold")'); await settle(40); await page.click('.panel .combo >> nth=1'); await settle(60);
+    const want = await E(() => __lilac.data.TEXT_COMBOS.filter((c) => c.group === 'Bold')[1]);
+    const n = await count(); await page.click('.panel .text-add >> nth=0'); await settle(250); eq(await count(), n + 1); eq(await A(() => __lilac.ed.active().fontFamily), want.font);
+    await E(() => __lilac.ed.select(null)); await settle(60); await page.click('.panel .combo[aria-pressed=true]'); await settle(60); eq(await E(() => __lilac.S.textStyle), null);
+    await page.keyboard.press('Control+z'); await settle(250); eq(await count(), n);
+  });
   await t('Text', 'font picker lists every font in categories and searches', async () => {
     await selectKind('text'); await settle(); await inspTab('Text');
-    await page.click('.font-btn'); eq(await page.locator('.font-list [data-font]').count(), D.fonts.length); eq(await page.locator('.font-group').count(), D.groups);
-    await page.fill('.font-pop input', 'didot'); eq(await page.locator('.font-list [data-font]').count(), 1);
-    await page.click('.font-list [data-font="Didot"]'); await settle(); eq(await A(() => __lilac.ed.active().fontFamily), 'Didot');
+    await E(() => { __lilac.S.recentFonts = []; __lilac.S.fontCat = 'All'; });
+    await page.click('.font-btn'); ok((await page.locator('.font-list [data-font]').count()) >= D.webFonts.length, 'bundled fonts missing'); eq(await page.locator('.font-group').count(), D.groups);
+    eq(await page.locator('.font-cats .chip').count(), D.groups + 1);
+    await page.click('.font-cats .chip:text-is("Script")'); await settle(40); eq(await page.locator('.font-group').count(), 1); ok((await page.locator('.font-list [data-font]').count()) >= 40, 'script fonts');
+    await page.fill('.font-pop input', 'playfair display sc'); eq(await page.locator('.font-list [data-font]').count(), 1);
+    await page.fill('.font-pop input', 'great vibes'); await page.click('.font-list [data-font="Great Vibes"]'); await settle(300); eq(await A(() => __lilac.ed.active().fontFamily), 'Great Vibes');
+    eq(await A(() => String(__lilac.ed.active().fontWeight)), '400', 'weight should fall back to one the font has');
+    await page.click('.font-btn'); await settle(60); await page.click('.font-cats .chip:text-is("All")'); await settle(40);
+    eq(await page.textContent('.font-list .font-group >> nth=0'), 'Recent'); eq(await page.getAttribute('.font-list [data-font] >> nth=0', 'data-font'), 'Great Vibes'); await page.keyboard.press('Escape');
+  });
+  await t('Text', `all ${D.webFonts.length} bundled fonts load and draw in their own letterforms`, async () => {
+    const bad = await E(async (fonts) => {
+      const out = []; const cv = document.createElement('canvas').getContext('2d'); const sample = 'Handgloves & Quartz 123';
+      cv.font = '80px monospace'; const mono = cv.measureText(sample).width;
+      for (const [label, family, weights] of fonts) {
+        const w = weights.includes(400) ? 400 : weights[0]; await document.fonts.load(`${w} 80px "${family}"`);
+        if (!document.fonts.check(`${w} 80px "${family}"`)) { out.push(`${label} (not loaded)`); continue; }
+        cv.font = `${w} 80px "${family}", monospace`; if (cv.measureText(sample).width === mono) out.push(`${label} (fallback)`);
+      }
+      return out;
+    }, D.webFonts);
+    eq(bad, []);
+  });
+  await t('Text', 'the weight menu offers only the weights a font has', async () => {
+    await selectKind('text'); await settle(); await inspTab('Text');
+    const pick = async (name) => { await page.click('.font-btn'); await page.fill('.font-pop input', name); await page.click(`.font-list [data-font="${name}"]`); await settle(250); };
+    await pick('Anton'); eq(await page.locator('[aria-label="Font weight"] option').count(), 1);
+    await pick('Inter'); eq(await page.locator('[aria-label="Font weight"] option').count(), 9);
   });
   await t('Text', `every one of the ${D.fonts.length} fonts applies and survives save`, async () => {
     const bad = await E((fonts) => { const e = __lilac.ed; const out = []; for (const [label, family] of fonts) { e.set({ fontFamily: family }, false); const o = e.active(); if (o.fontFamily !== family || !(o.width > 0)) out.push(label); const s = e.serialize().find((x) => x.id === o.id); if (!s || s.fontFamily !== family) out.push(`${label} (save)`); } return out; }, D.fonts);
     eq(bad, []);
   });
-  await t('Text', 'every weight applies from the menu', async () => { for (const w of D.weights) { await page.selectOption('[aria-label="Font weight"]', w); await settle(40); eq(String(await A(() => __lilac.ed.active().fontWeight)), w); } });
+  await t('Text', 'every weight applies from the menu', async () => { await act(() => { __lilac.ed.set({ fontFamily: 'Inter' }); __lilac.S.fn.rerender(); }); await settle(200); for (const w of D.weights) { await page.selectOption('[aria-label="Font weight"]', w); await settle(40); eq(String(await A(() => __lilac.ed.active().fontWeight)), w); } });
   await t('Text', 'bold, italic, underline and strikethrough toggle', async () => {
     await page.selectOption('[aria-label="Font weight"]', '400'); await settle(40);
     for (const [label, prop, on] of [['Bold', 'fontWeight', '700'], ['Italic', 'fontStyle', 'italic'], ['Underline', 'underline', true], ['Strikethrough', 'linethrough', true]]) {
@@ -157,6 +216,36 @@ async function run() {
     await t('Text', `effect: ${fx}`, async () => { await page.click(`[data-effect="${fx}"]`); await settle(60); eq(await A(() => __lilac.ed.active().effect || 'none'), fx); eq(await page.getAttribute(`[data-effect="${fx}"]`, 'aria-pressed'), 'true'); });
   }
   await t('Text', 'opacity slider', async () => { await page.click('[data-effect="none"]'); await act(() => { __lilac.ed.set({ opacity: 0.4 }); }); eq(await A(() => __lilac.ed.active().opacity), 0.4); });
+  await t('Text styling', 'outline: add, recolor, thicken and it is saved', async () => {
+    await page.click('[data-k=add-outline]'); await settle(80); ok(await A(() => __lilac.ed.active().strokeWidth > 0 && !!__lilac.ed.active().stroke), 'no outline');
+    ok(await page.isVisible('.inspector [data-k=Thickness]'), 'no thickness slider');
+    await E(() => { const i = document.querySelector('.inspector [data-k=Thickness]'); i.value = 7; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); }); await settle(60);
+    eq(await A(() => __lilac.ed.active().strokeWidth), 7);
+    ok(await E(() => { const e = __lilac.ed; const x = e.serialize().find((o) => o.id === e.active().id); return x.strokeWidth === 7 && x.paintFirst === 'stroke'; }), 'outline not saved');
+    await page.click('[data-effect="none"]'); await settle(60);
+  });
+  await t('Text styling', 'shadow: add, move, blur, recolor and remove', async () => {
+    await page.click('[data-k=add-shadow]'); await settle(80); ok(await A(() => !!__lilac.ed.active().shadow), 'no shadow');
+    for (const [k, v] of [['Blur', 12], ['Across', -9], ['Down', 14]]) { await E(([kk, vv]) => { const i = document.querySelector(`.inspector [data-k=${kk}]`); i.value = vv; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); }, [k, v]); await settle(40); }
+    eq(await A(() => { const sh = __lilac.ed.active().shadow; return [sh.blur, sh.offsetX, sh.offsetY]; }), [12, -9, 14]);
+    ok(await E(() => { const e = __lilac.ed; return !!e.serialize().find((o) => o.id === e.active().id).shadow; }), 'shadow not saved');
+    await page.click('.inspector .btn:text-is("Remove shadow")'); await settle(80); ok(await A(() => !__lilac.ed.active().shadow), 'shadow stays');
+  });
+  await t('Text styling', 'curve: bends both ways on one line, is saved, reopens and straightens', async () => {
+    await act(() => { const e = __lilac.ed; e.active().set('text', 'Curved words here'); e.setCurve(60); });
+    eq(await A(() => { const o = __lilac.ed.active(); return [o.curve, !!o.path, o.textLines.length]; }), [60, true, 1]);
+    await act(() => { __lilac.ed.setCurve(-45); }); eq(await A(() => [__lilac.ed.active().curve, !!__lilac.ed.active().path]), [-45, true]);
+    const id = await A(() => __lilac.ed.active().id);
+    ok(await E(async (i) => { const e = __lilac.ed; const data = JSON.parse(JSON.stringify(e.serialize())); await e.load({ w: e.w, h: e.h, objects: data }); const o = e.objects().find((x) => x.id === i); e.select(o); return o.curve === -45 && !!o.path && o.textLines.length === 1; }, id), 'curve lost after save and reopen');
+    await settle(200); await inspTab('Style');
+    ok(await page.isVisible('.inspector [data-k=Bend]'), 'no Bend slider');
+    await page.click('.inspector .btn:text-is("Straighten")'); await settle(100); eq(await A(() => [__lilac.ed.active().curve || 0, !!__lilac.ed.active().path]), [0, false]);
+  });
+  await t('Text styling', `all ${D.blends.length} blend modes apply and are saved`, async () => {
+    for (const b of D.blends) { await page.selectOption('.inspector [data-k=blend]', b); await settle(25); eq(await A(() => __lilac.ed.active().globalCompositeOperation), b); }
+    ok(await E(() => { const e = __lilac.ed; return e.serialize().find((o) => o.id === e.active().id).globalCompositeOperation === e.active().globalCompositeOperation; }), 'blend not saved');
+    await page.selectOption('.inspector [data-k=blend]', D.blends[0]); await settle(40);
+  });
   await t('Text', 'double-click edits text in place', async () => {
     const b = await E(() => { const e = __lilac.ed; e.set({ opacity: 1 }); const s = e.selBox(); const r = __lilac.S.$.stage.getBoundingClientRect(); return { x: r.left + s.left + s.width / 2, y: r.top + s.top + s.height / 2 }; });
     await page.mouse.dblclick(b.x, b.y); await settle(200); ok(await A(() => !!__lilac.ed.active()?.isEditing), 'not editing');
@@ -167,8 +256,10 @@ async function run() {
   // ================= ELEMENTS =================
   await newDesign();
   await t('Elements', `adds every shape, line and arrow (${D.shapes.length})`, async () => {
-    await tab('shapes'); eq(await page.locator('.panel [data-shape]').count(), D.shapes.length);
-    for (const id of D.shapes) { await page.click(`.panel [data-shape="${id}"]`); await settle(25); }
+    await tab('shapes'); await page.click('[data-el=Shapes]'); await settle(40); eq(await page.locator('.panel [data-shape]').count(), D.shapes.length - D.lines.length);
+    for (const id of D.shapes.filter((x) => !D.lines.includes(x))) { await page.click(`.panel [data-shape="${id}"]`); await settle(20); }
+    await page.click('[data-el=Lines]'); await settle(40); eq(await page.locator('.panel [data-shape]').count(), D.lines.length);
+    for (const id of D.lines) { await page.click(`.panel [data-shape="${id}"]`); await settle(20); }
     eq(await count(), D.shapes.length);
     eq(await E(() => __lilac.ed.objects().filter((o) => { const b = o.getBoundingRect(); return !(b.width > 2 || b.height > 2); }).length), 0, 'empty shapes');
   });
@@ -179,7 +270,31 @@ async function run() {
     await page.click('.inspector .sw.none >> nth=0'); await settle(); eq(await A(() => __lilac.ed.active().fill), 'rgba(0,0,0,0)');
     await page.click('.inspector .sw-grid .sw >> nth=6'); await settle();
   });
-  await t('Elements', 'custom gradient builder', async () => { await act(() => { __lilac.ed.set({ fill: { g: ['#112233', '#445566'], a: 90 } }); __lilac.S.fn.rerender(); }); eq(await A(() => __lilac.ed.active().fillSpec), { g: ['#112233', '#445566'], a: 90 }); ok((await page.locator('.inspector .custom-grad[open]').count()) === 1, 'custom gradient section should open'); });
+  await t('Elements', 'custom gradient builder', async () => { await act(() => { __lilac.ed.set({ fill: { g: ['#112233', '#445566'], a: 90 } }); __lilac.S.fn.rerender(); }); eq(await A(() => __lilac.ed.active().fillSpec), { g: ['#112233', '#445566'], a: 90 }); ok(await page.locator('.inspector [data-k=grad-build]').first().isVisible(), 'gradient builder should show'); });
+  await t('Colors', 'gradient builder: third color, round and straight', async () => {
+    await page.locator('.inspector [data-k=grad-add]').first().click(); await settle(80); eq(await A(() => __lilac.ed.active().fillSpec.g.length), 3); eq(await A(() => __lilac.ed.active().fill.colorStops.length), 3);
+    await page.locator('.inspector [data-k=grad-build] button[data-v=round]').first().click(); await settle(80); eq(await A(() => [__lilac.ed.active().fillSpec.r, __lilac.ed.active().fill.type]), [1, 'radial']);
+    ok(await E(() => { const e = __lilac.ed; const x = e.serialize().find((o) => o.id === e.active().id); return x.fillSpec.r === 1 && x.fillSpec.g.length === 3; }), 'round gradient not saved');
+    await page.locator('.inspector [data-k=grad-build] button[data-v=line]').first().click(); await settle(80); eq(await A(() => __lilac.ed.active().fill.type), 'linear');
+    await page.locator('.inspector [data-k=grad-less]').first().click(); await settle(80); eq(await A(() => __lilac.ed.active().fillSpec.g.length), 2);
+  });
+  await t('Colors', `the full color grid offers ${D.grid} colors`, async () => {
+    if (!(await page.locator('.inspector details[data-k=all]').first().getAttribute('open') !== null)) await page.locator('.inspector details[data-k=all] summary').first().click();
+    await settle(60); const cells = page.locator('.inspector [data-k=all-colors]').first().locator('.hue'); eq(await cells.count(), D.grid);
+    for (const i of [0, 37, 101, D.grid - 1]) { const c = await page.locator('.inspector [data-k=all-colors]').first().locator('.hue').nth(i).getAttribute('title'); await page.locator('.inspector [data-k=all-colors]').first().locator('.hue').nth(i).click(); await settle(60); eq(await A(() => __lilac.ed.active().fill), c); }
+  });
+  await t('Colors', `all ${D.palettes2.length} palettes are listed and their colors apply`, async () => {
+    await page.locator('.inspector details[data-k=palettes] summary').first().click(); await settle(60);
+    const lines = page.locator('.inspector details[data-k=palettes]').first().locator('.pal-line'); eq(await lines.count(), D.palettes2.length);
+    const c = await lines.nth(7).locator('.hue').nth(2).getAttribute('title'); await lines.nth(7).locator('.hue').nth(2).click(); await settle(60); eq(await A(() => __lilac.ed.active().fill), c);
+  });
+  await t('Colors', 'My colors: save, reuse, keep after reopening, remove', async () => {
+    await page.locator('.inspector .hex').first().fill('#3366aa'); await page.locator('.inspector .hex').first().press('Enter'); await settle(80);
+    await page.locator('.inspector [data-k=save-color]').first().click(); await settle(120);
+    eq(await E(() => __lilac.S.myColors[0]), '#3366aa'); eq(await E(async () => (await __lilac.store.get('myColors'))[0]), '#3366aa');
+    await page.click('.inspector .sw-grid .sw >> nth=2'); await settle(60); await page.locator('.inspector .sw-grid.mine .sw').first().click(); await settle(60); eq(await A(() => __lilac.ed.active().fill), '#3366aa');
+    await page.locator('.inspector .sw-grid.mine .bg-del').first().click({ force: true }); await settle(120); eq(await E(() => __lilac.S.myColors.length), 0);
+  });
   await t('Elements', 'border color, width and dashed/dotted style', async () => {
     await page.click('.inspector .insp-sec:has(h4:text-is("Border")) .sw-grid .sw >> nth=4'); await settle(); ok(await A(() => __lilac.ed.active().strokeWidth > 0), 'border not added');
     for (const d of ['dashed', 'dotted', 'solid']) { await page.click(`.inspector button[data-v="${d}"]`); await settle(40); eq(await A(() => __lilac.ed.dashOf(__lilac.ed.active())), d); }
@@ -197,6 +312,27 @@ async function run() {
   });
   await t('Stickers', `shows all ${D.stickers} stickers and adds one`, async () => { await tab('sticker'); eq(await page.locator('.panel .emoji').count(), D.stickers); const n = await count(); await page.click('.panel .emoji >> nth=7'); await settle(); eq(await count(), n + 1); });
 
+  await t('Icons', 'the icon library loads, searches, shows more and adds an icon', async () => {
+    await tab('shapes'); await page.click('[data-el=Icons]'); await page.waitForSelector('.panel [data-icon]');
+    eq(await page.locator('.panel [data-icon]').count(), 120);
+    await page.click('[data-k=more-icons]'); await settle(120); eq(await page.locator('.panel [data-icon]').count(), 360);
+    await page.fill('.panel input[type=search]', 'heart'); await settle(150); const found = await page.locator('.panel [data-icon]').count(); ok(found > 3 && found < 120, `heart: ${found}`);
+    ok(await page.locator('.panel [data-icon="heart"]').count() === 1, 'no heart icon');
+    const n = await count(); await page.click('.panel [data-icon="heart"]'); await settle(150); eq(await count(), n + 1);
+    eq(await A(() => [__lilac.ed.active().name, __lilac.ed.kind()]), ['Icon', 'drawing']);
+    await act(() => { __lilac.ed.set({ stroke: '#cc2255', strokeWidth: 3 }); }); eq(await A(() => __lilac.ed.active().stroke), '#cc2255');
+    ok(await E(() => { const e = __lilac.ed; return !!e.serialize().find((o) => o.id === e.active().id); }), 'icon not saved');
+    await page.fill('.panel input[type=search]', 'zzzzqq'); await settle(150); eq(await page.locator('.panel [data-icon]').count(), 0);
+    await page.fill('.panel input[type=search]', ''); await settle(150);
+    await E(() => { const e = __lilac.ed; e.select(e.objects().find((o) => o.name === 'Icon')); e.remove(); }); await settle(80);
+  });
+  await t('Frames', `all ${D.frames.length} photo frames can be added`, async () => {
+    await page.click('[data-el=Frames]'); await settle(60); eq(await page.locator('.panel [data-frame]').count(), D.frames.length);
+    const n = await count(); for (const f of D.frames) { await page.click(`.panel [data-frame="${f}"]`); await settle(20); }
+    eq(await count(), n + D.frames.length); eq(await E(() => __lilac.ed.objects().filter((o) => __lilac.ed.kind(o) === 'frame').length), D.frames.length);
+    await E(() => { const e = __lilac.ed; e.objects().filter((o) => e.kind(o) === 'frame').forEach((o) => { e.select(o); e.remove(); }); });
+    eq(await count(), n);
+  });
   // ================= ARRANGE =================
   await t('Arrange', 'numeric position, size and rotation', async () => {
     await E(() => { const e = __lilac.ed; e.select(e.objects().find((o) => o.type === 'rect')); }); await settle(); await inspTab('Arrange');
@@ -278,11 +414,65 @@ async function run() {
     await page.click('.panel .layer >> nth=0 >> [aria-label="Unlock layer"]'); await settle(100);
   });
 
+  await t('Colors', 'a color theme recolors the whole design, keeps words readable, and undoes', async () => {
+    await E(async () => { const { ed, data } = __lilac; await ed.applyTemplate(data.TEMPLATES.find((x) => x.id === 'g-wedding-invitation')); ed.select(null); __lilac.S.fn.rerender(); }); await settle(300);
+    eq(await page.locator('.inspector [data-theme]').count(), D.palettes2.length);
+    const before = await E(() => __lilac.ed.docColors().sort());
+    for (const i of [0, 9, 21, 40]) {
+      await page.click(`.inspector [data-theme] >> nth=${i}`); await settle(120);
+      const r = await E((j) => { const e = __lilac.ed; const pal = __lilac.data.PALETTES[j].c.map((c) => c.toLowerCase()); const bg = e.bg.fill; return { stray: e.docColors().filter((c) => !pal.includes(c)), hidden: e.objects().filter((o) => o.type === 'textbox' && o.fill === bg).length }; }, i);
+      eq(r.stray, [], 'colors outside the theme'); eq(r.hidden, 0, 'text the same color as the page');
+    }
+    for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+z'); await settle(200); }
+    eq(await E(() => __lilac.ed.docColors().sort()), before);
+  });
+
   // ================= UPLOADS & PHOTO =================
   await newDesign();
   await t('Uploads', 'uploading saves to the asset library without cluttering the page', async () => { await tab('photo'); await upload('[data-k=upload]', [photo, photo2]); eq(await page.locator('.panel [data-asset]').count(), 2); eq(await count(), 0); eq(await E(async () => (await __lilac.store.assets.list()).length), 2); });
   await t('Uploads', 'uploading the same photo twice does not duplicate it', async () => { await upload('[data-k=upload]', [photo]); eq(await page.locator('.panel [data-asset]').count(), 2); });
   await t('Uploads', 'clicking an asset adds it to the design', async () => { await page.click('.panel [data-asset] >> nth=1'); await settle(400); eq(await count(), 1); eq(await E(() => __lilac.ed.kind()), 'image'); });
+  await t('Frames', 'a frame takes a photo from Uploads, keeps its shape, and can be refilled', async () => {
+    await E(() => { __lilac.ed.addFrame('heart'); }); await settle(150); eq(await E(() => __lilac.ed.kind()), 'frame');
+    const box = await A(() => { const o = __lilac.ed.active(); const c = o.getCenterPoint(); return [Math.round(c.x), Math.round(c.y), Math.round(o.getScaledWidth()), Math.round(o.getScaledHeight())]; });
+    const n = await count(); ok((await page.locator('.inspector [data-frame-asset]').count()) >= 2, 'uploads not offered');
+    await page.click('.inspector [data-frame-asset] >> nth=0'); await settle(400);
+    eq(await count(), n, 'filling a frame should not add a layer');
+    const got = await A(() => { const o = __lilac.ed.active(); const c = o.getCenterPoint(); return { kind: __lilac.ed.kind(), mask: o.mask, frame: o.frame, clip: !!o.clipPath, box: [Math.round(c.x), Math.round(c.y), Math.round(o.getScaledWidth()), Math.round(o.getScaledHeight())], src: o.getSrc().slice(0, 60) }; });
+    eq([got.kind, got.mask, got.frame, got.clip], ['image', 'heart', 'heart', true]); eq(got.box, box, 'photo should sit exactly where the frame was');
+    await tab('photo'); await page.click('.panel [data-asset] >> nth=1'); await settle(400);
+    eq(await count(), n, 'refilling should not add a layer'); const again = await A(() => { const o = __lilac.ed.active(); const c = o.getCenterPoint(); return { mask: o.mask, box: [Math.round(c.x), Math.round(c.y), Math.round(o.getScaledWidth()), Math.round(o.getScaledHeight())], src: o.getSrc().slice(0, 60) }; });
+    eq(again.mask, 'heart'); eq(again.box, box);
+    ok(await E(() => { const e = __lilac.ed; const x = e.serialize().find((o) => o.id === e.active().id); return x.frame === 'heart' && x.mask === 'heart'; }), 'frame not saved');
+    await E(() => { __lilac.ed.remove(); }); await settle(100);
+  });
+  await t('Frames', 'photo spots in a template fill the whole spot', async () => {
+    await E(async () => { const { ed, data } = __lilac; await ed.applyTemplate(data.TEMPLATES.find((x) => x.id === 'g-weekend-moments')); }); await settle(300);
+    const spots = await E(() => __lilac.ed.objects().filter((o) => __lilac.ed.kind(o) === 'frame').length); eq(spots, 3);
+    for (let i = 0; i < spots; i++) {
+      await E(() => { const e = __lilac.ed; e.select(e.objects().find((o) => e.kind(o) === 'frame')); }); await settle(120);
+      const box = await A(() => { const o = __lilac.ed.active(); return [Math.round(o.getScaledWidth()), Math.round(o.getScaledHeight())]; });
+      await page.click(`.inspector [data-frame-asset] >> nth=${i % 2}`); await settle(350);
+      eq(await A(() => { const o = __lilac.ed.active(); return [Math.round(o.getScaledWidth()), Math.round(o.getScaledHeight())]; }), box);
+    }
+    eq(await E(() => __lilac.ed.objects().filter((o) => __lilac.ed.kind(o) === 'frame').length), 0);
+    // back to a plain page holding one photo, as the next checks expect
+    await E(async () => { const { ed } = __lilac; await ed.load({ w: 1080, h: 1080, objects: [] }); }); await settle(150);
+    await tab('photo'); await page.click('.panel [data-asset] >> nth=1'); await settle(400); eq(await count(), 1);
+  });
+  await t('Uploads', 'SVG, WebP, JPG and GIF files upload too', async () => {
+    const files = [];
+    const svg = path.join(tmp, 'logo.svg'); fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="#8e6fe0"/><circle cx="10" cy="10" r="6" fill="#fff"/></svg>'); files.push(svg);
+    for (const [ext, type] of [['webp', 'image/webp'], ['jpg', 'image/jpeg']]) { const b64 = await E((ty) => { const c = document.createElement('canvas'); c.width = 120; c.height = 80; const g = c.getContext('2d'); g.fillStyle = ty === 'image/webp' ? '#22aa66' : '#aa6622'; g.fillRect(0, 0, 120, 80); return c.toDataURL(ty, 0.9).split(',')[1]; }, type); const f = path.join(tmp, `pic.${ext}`); fs.writeFileSync(f, Buffer.from(b64, 'base64')); files.push(f); }
+    const gif = path.join(tmp, 'dot.gif'); fs.writeFileSync(gif, Buffer.from('R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=', 'base64')); files.push(gif);
+    const before = await page.locator('.panel [data-asset]').count();
+    await tab('photo'); await upload('[data-k=upload]', files); await settle(500);
+    eq(await page.locator('.panel [data-asset]').count(), before + files.length);
+    ok(await E(async (n) => { const list = (await __lilac.store.assets.list()).slice(0, n); const sizes = await Promise.all(list.map((a) => new Promise((res) => { const i = new Image(); i.onload = () => res(i.naturalWidth); i.onerror = () => res(0); i.src = a.url; }))); return sizes.every((w) => w > 0); }, files.length), 'an uploaded file does not open as a picture');
+    const svgW = await E(async () => { const a = (await __lilac.store.assets.list()).find((x) => /logo/.test(x.name)); return new Promise((res) => { const i = new Image(); i.onload = () => res(i.naturalWidth); i.src = a.url; }); }); ok(svgW >= 1000, `SVG kept small: ${svgW}`);
+    const n = await count(); await page.click('.panel [data-asset] >> nth=0'); await settle(400); eq(await count(), n + 1); await E(() => { __lilac.ed.remove(); });
+    await E(async (k) => { const s = __lilac.store; const list = await s.assets.list(); for (const a of list) if (/logo|pic|dot/.test(a.name)) await s.assets.delete(a.id); __lilac.S.assets = await s.assets.list(); __lilac.S.fn.rerender(); }, 0); await settle(200);
+  });
   await t('Uploads', 'asset menu: add to page, use as background, remove', async () => {
     await page.click('.panel .lib-more >> nth=0'); eq(await page.locator('.menu button').count(), 3); await page.keyboard.press('Escape');
   });
@@ -562,6 +752,7 @@ async function run() {
   // ================= iPad / TOUCH =================
   const pad = await browser.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' });
   page = await pad.newPage();
+  if (process.env.TIMEOUT) page.setDefaultTimeout(+process.env.TIMEOUT);
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(URL); await page.waitForSelector('.presets');

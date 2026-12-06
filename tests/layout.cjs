@@ -174,6 +174,8 @@ async function seed() {
     const { ed, S } = window.__lilac;
     ed.addText({ ...window.__lilac.data.TEXT_STYLES[0].spec, text: 'Hello Haley' });
     ed.addShape('rect');
+    ed.addFrame('heart');
+    ed.addIcon('M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5', 'heart');
     const cv = document.createElement('canvas'); cv.width = 300; cv.height = 300;
     const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 300, 300); g.fillStyle = '#7a4fd0'; g.fillRect(60, 60, 180, 180);
     const blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
@@ -182,7 +184,7 @@ async function seed() {
   await settle(900);
 }
 
-const KINDS = [[null, 'page'], ['text', 'text'], ['shape', 'shape'], ['image', 'photo']];
+const KINDS = [[null, 'page'], ['text', 'text'], ['shape', 'shape'], ['image', 'photo'], ['frame', 'frame'], ['drawing', 'icon']];
 const TABS = ['templates', 'text', 'photo', 'shapes', 'sticker', 'draw', 'bg', 'layers'];
 const SHEETS = [
   ['search', () => tap('[data-k=search]')],
@@ -197,7 +199,14 @@ async function everywhere(check) {
   await reset();
   await select(null);
   await check('toolbar');
-  for (const id of TABS) { await openTab(id); await check(`${id} panel`); }
+  for (const id of TABS) {
+    await openTab(id); await check(`${id} panel`);
+    // the chips inside Elements and Text swap what the panel shows
+    const chips = id === 'shapes' ? '.panel [data-el]' : id === 'text' ? '.panel .chips .chip' : null;
+    const n = chips ? await page.locator(chips).count() : 0;
+    for (let i = 1; i < n; i++) { await page.locator(chips).nth(i).tap(); await settle(id === 'shapes' ? 350 : 120); await check(`${id} panel › ${await page.locator(chips).nth(i).textContent()}`); }
+    if (n) { await page.locator(chips).first().tap(); await settle(100); }
+  }
   if (await E(() => innerWidth < 1000)) await setPanel(false);
   for (const [kind, label] of KINDS) {
     await select(kind);
@@ -205,6 +214,8 @@ async function everywhere(check) {
     const tabs = await E(() => [...document.querySelectorAll('.insp-tabs button')].map((b) => b.dataset.v));
     for (const tb of tabs.length ? tabs : [null]) {
       if (tb) await tap(`.insp-tabs button[data-v="${tb}"]`);
+      // open every folded section (all colors, palettes, gradients) so it is checked too
+      await E(() => document.querySelectorAll('.inspector details:not([open])').forEach((d) => { d.open = true; })); await settle(80);
       await check(`format › ${label}${tb ? ` › ${tb}` : ''}`);
     }
     if (kind === 'text') { await tap('.insp-tabs button[data-v="Text"]'); await tap('.inspector .font-btn'); await check('font list'); await reset(); }

@@ -1,6 +1,6 @@
 import './style.css';
 import { Editor } from './editor.js';
-import { PRESETS, TEXT_STYLES, TEXT_EFFECTS, SHAPES, TEMPLATES, IMAGE_PRESETS, CROP_RATIOS } from './data.js';
+import { PRESETS, PRESET_GROUPS, TEXT_STYLES, TEXT_EFFECTS, SHAPES, MASKS, PALETTES, TEMPLATES, IMAGE_PRESETS, CROP_RATIOS } from './data.js';
 import { icon } from './icons.js';
 import { store } from './store.js';
 import { h, uid, CMD, isTouch, sheet, confirmSheet, promptSheet, toast, closePopovers, popMenu, download, pickFile } from './dom.js';
@@ -15,6 +15,7 @@ import * as data from './data.js';
 const app = document.getElementById('app');
 let saveTimer = null;
 let homeCat = 'All';
+let homeSize = 'All';
 const ed = () => S.ed;
 
 const logo = (s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg${s}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c9b4f6"/><stop offset="1" stop-color="#8e6fe0"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#lg${s})"/><path d="M16 16c-4-5.5-3.5-10.5 0-11 3.5.5 4 5.5 0 11 5.5-4 10.5-3.5 11 0-.5 3.5-5.5 4-11 0 4 5.5 3.5 10.5 0 11-3.5-.5-4-5.5 0-11-5.5 4-10.5 3.5-11 0 .5-3.5 5.5-4 11 0Z" fill="#fff"/></svg>`;
@@ -67,6 +68,16 @@ async function showHome() {
       h('div', {}, h('div', { class: 'design-name' }, d.name), h('div', { class: 'design-sub' }, `${d.w} × ${d.h} · ${ago(d.updated)}`)),
       h('button', { class: 'icon-btn keep', title: 'More', 'aria-label': `Options for ${d.name}`, html: icon('more', 16), onclick: (e) => designMenu(d, e) })));
 
+  const customCard = () => h('button', { class: 'preset custom', onclick: async () => { const sz = await sizeSheet({ title: 'Custom size' }); if (sz) newDesign({ name: 'Untitled design', ...sz }); } },
+    h('span', { class: 'preset-art' }, h('span', { class: 'preset-plus', html: icon('plus', 22) })),
+    h('span', { class: 'preset-name' }, 'Custom size'), h('span', { class: 'preset-size' }, 'Any width × height'));
+  const sizeHost = h('div', { class: 'presets' });
+  const sizeChips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Size groups' });
+  const drawSizes = () => {
+    sizeChips.replaceChildren(...PRESET_GROUPS.map((g) => h('button', { class: 'chip', 'aria-pressed': String(g === homeSize), 'data-size-group': g, onclick: () => { homeSize = g; drawSizes(); } }, g)));
+    sizeHost.replaceChildren(customCard(), ...PRESETS.filter((p) => homeSize === 'All' || p.group === homeSize).map(presetCard));
+  };
+  drawSizes();
   const tplHost = h('div', {});
   const drawTpls = () => tplHost.replaceChildren(catChips(homeCat, (c) => { homeCat = c; drawTpls(); }), templateGrid(homeCat, (t) => newDesign({ name: t.name, w: t.w, h: t.h, template: t }), 'tpl-row'));
   drawTpls();
@@ -83,11 +94,8 @@ async function showHome() {
         h('h1', {}, `Good ${part}, `, nameEl, '.')),
       h('section', {},
         h('h2', {}, 'Start a new design'),
-        h('div', { class: 'presets' },
-          PRESETS.map(presetCard),
-          h('button', { class: 'preset custom', onclick: async () => { const s = await sizeSheet({ title: 'Custom size' }); if (s) newDesign({ name: 'Untitled design', ...s }); } },
-            h('span', { class: 'preset-art' }, h('span', { class: 'preset-plus', html: icon('plus', 22) })),
-            h('span', { class: 'preset-name' }, 'Custom size'), h('span', { class: 'preset-size' }, 'Any width × height')))),
+        sizeChips,
+        sizeHost),
       h('section', {}, h('h2', {}, 'Start from a template'), tplHost),
       h('section', {},
         h('div', { class: 'sec-head' }, h('h2', {}, 'Your designs'),
@@ -245,7 +253,7 @@ async function showEditor(doc, template) {
   });
 
   S.ed = new Editor($.canvas, $.stage, $.shadow, {
-    selection: () => { renderInspector(); if (S.tab === 'layers') renderPanel(); },
+    selection: () => { renderInspector(); if (S.tab === 'layers' || S.tab === 'text') renderPanel(); },
     change: () => { refreshToolbar(); scheduleSave(); if (S.tab === 'layers') renderPanel(); },
     zoom: () => ($.zoomLabel.textContent = `${Math.round(ed().zoom() * 100)}%`),
     move: placeSelbar,
@@ -325,7 +333,9 @@ function readImage(file) {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const s = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+      const svg = /svg/.test(file.type) || /\.svg$/i.test(file.name);
+      // Drawings (SVG) have no pixels of their own, so give them plenty; photos are capped to keep saving fast.
+      const s = svg ? 1600 / Math.max(img.naturalWidth || 1200, img.naturalHeight || 1200) : Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
       const cv = document.createElement('canvas');
       cv.width = Math.max(1, Math.round((img.naturalWidth || 1200) * s));
       cv.height = Math.max(1, Math.round((img.naturalHeight || 1200) * s));
@@ -340,7 +350,7 @@ function readImage(file) {
 
 /** Save files to the Uploads library, and (unless place is false) put them on the page. */
 async function addFiles(files, at, place = true) {
-  const imgs = [...files].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
+  const imgs = [...files].filter((f) => f.type.startsWith('image/') || /\.(heic|heif|svg|png|jpe?g|gif|webp|avif|bmp|tiff?)$/i.test(f.name));
   if (!imgs.length) { if (files.length) toast('Only image files can be added.'); return; }
   let n = 0;
   for (const f of imgs) {
@@ -377,7 +387,9 @@ function commands() {
     c('Add', 'Heading', () => ed().addText(TEXT_STYLES[0].spec), 'T', false, 'text title'),
     c('Add', 'Subheading', () => ed().addText(TEXT_STYLES[1].spec), '', false, 'text'),
     c('Add', 'Body text', () => ed().addText(TEXT_STYLES[2].spec), '', false, 'paragraph'),
-    c('Add', 'Photo from this device…', async () => addFiles(await pickFile('image/*', true)), '', false, 'upload image picture'),
+    c('Add', 'Photo from this device…', async () => addFiles(await pickFile('image/*,.heic,.heif,.svg', true)), '', false, 'upload image picture'),
+    ...MASKS.map((m) => c('Add', `Photo Frame: ${SHAPES.find((x) => x.id === m).name}`, () => ed().addFrame(m), '', false, 'picture placeholder holder')),
+    c('Add', 'Icon…', () => { S.tab = 'shapes'; setPanel(true); S.$.panel.querySelector('[data-el=Icons]')?.click(); }, '', false, 'symbol pictogram'),
     ...SHAPES.map((s) => c('Add', `Shape: ${s.name}`, () => ed().addShape(s.id), '', false, 'element')),
     ...TABS.map(([id, label]) => c('Go to', label, () => { S.tab = id; if (id !== 'draw') S.drawOn = false; setPanel(true); applyDraw(); }, '', false, id === 'photo' ? 'photos images assets library' : id === 'bg' ? 'color gradient pattern' : id === 'draw' ? 'pen brush marker' : '')),
     c('Edit', 'Undo', () => ed().undo(), `${CMD}Z`, !ed().canUndo()),
@@ -398,6 +410,8 @@ function commands() {
     c('Text', 'UPPERCASE', () => ed().setTextCase('upper'), '', text, 'capitals'),
     c('Text', 'lowercase', () => ed().setTextCase('lower'), '', text),
     c('Text', 'Title Case', () => ed().setTextCase('title'), '', text, 'capitals'),
+    c('Text', 'Curve Text', () => { ed().setCurve(o.curve ? -o.curve : 50); renderInspector(); }, '', text, 'arc bend circle'),
+    c('Text', 'Straighten Text', () => { ed().setCurve(0); renderInspector(); }, '', text || !o.curve, 'curve'),
     c('Text', 'Change Font…', () => { S.inspTab.text = 'Text'; setInsp(true); renderInspector(); S.$.inspector.querySelector('.font-btn')?.click(); }, '', text, 'typeface'),
     ...TEXT_EFFECTS.map(([id, l]) => c('Text', `Effect: ${l}`, () => { ed().setEffect(id); renderInspector(); }, '', text, 'shadow outline glow')),
     c('Photo', 'Crop', () => ed().startCrop(), '', image, 'cut trim'),
@@ -427,6 +441,7 @@ function commands() {
     c('Design', 'Resize Design…', resizeDesign, '', false, 'size dimensions'),
     c('Design', 'Change Background', () => { S.tab = 'bg'; setPanel(true); }, '', false, 'color gradient pattern'),
     c('Design', 'Save as Template', saveTemplate, '', false, 'reuse'),
+    ...PALETTES.map((p) => c('Design', `Color Theme: ${p.name}`, () => ed().applyPalette(p.c), '', false, 'palette recolor colors')),
     c('Design', 'Saved Work and Backup…', backupSheet, '', false, 'storage restore'),
     c('Design', 'All Designs', showHome, '', false, 'home close'),
     ...[...S.myTemplates, ...TEMPLATES].map((t) => c('Templates', t.name, () => ed().applyTemplate(t), '', false, `template ${t.cat || 'mine'}`)),

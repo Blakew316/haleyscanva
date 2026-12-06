@@ -1,9 +1,10 @@
 import * as fabric from 'fabric';
-import { SHAPES } from './data.js';
+import { SHAPES, IMAGE_PRESETS } from './data.js';
 import { patternTile, patternCss } from './patterns.js';
+import { ensureFont, fontsIn } from './fonts.js';
 
 const ACCENT = '#8e6fe0';
-const PROPS = ['id', 'name', 'locked', 'isBg', 'fx', 'radius', 'mask', 'effect', 'fillSpec'];
+const PROPS = ['id', 'name', 'locked', 'isBg', 'fx', 'radius', 'mask', 'effect', 'fillSpec', 'frame', 'curve'];
 const uid = () => Math.random().toString(36).slice(2, 10);
 const coarse = () => matchMedia('(pointer: coarse)').matches;
 
@@ -19,10 +20,25 @@ Object.assign(fabric.InteractiveFabricObject.ownDefaults, {
   strokeUniform: true,
 });
 
+// Curved text sits on one line along its arc, and its box has to enclose the whole arc.
+const flatInit = fabric.Textbox.prototype.initDimensions;
+fabric.Textbox.prototype.initDimensions = function initDimensions() {
+  const curved = this.curve && this.path;
+  if (curved) this.width = 1e5;
+  flatInit.call(this);
+  if (curved) {
+    const pad = this.fontSize * 2.4;
+    this.width = this.path.width + pad;
+    this.height = this.path.height + pad;
+  }
+};
+
 // A fill is a colour string, a gradient { g: [colours], a: angle } or a pattern { p: kind, c: [paper, ink] }.
 export function toFill(f, tile = 120) {
   if (!f || typeof f === 'string' || f instanceof fabric.Gradient || f instanceof fabric.Pattern) return f;
   if (f.p) return new fabric.Pattern({ source: patternTile(f.p, f.c, tile), repeat: 'repeat' });
+  const stops = f.g.map((color, i) => ({ offset: i / (f.g.length - 1), color }));
+  if (f.r) return new fabric.Gradient({ type: 'radial', gradientUnits: 'percentage', coords: { x1: 0.5, y1: 0.5, r1: 0, x2: 0.5, y2: 0.5, r2: 0.75 }, colorStops: stops });
   const r = (f.a * Math.PI) / 180;
   const cx = Math.cos(r) / 2;
   const cy = Math.sin(r) / 2;
@@ -30,7 +46,7 @@ export function toFill(f, tile = 120) {
     type: 'linear',
     gradientUnits: 'percentage',
     coords: { x1: 0.5 - cx, y1: 0.5 - cy, x2: 0.5 + cx, y2: 0.5 + cy },
-    colorStops: f.g.map((color, i) => ({ offset: i / (f.g.length - 1), color })),
+    colorStops: stops,
   });
 }
 
@@ -38,7 +54,7 @@ export function fillCss(f) {
   if (!f) return 'transparent';
   if (typeof f === 'string') return f;
   if (f.p) return patternCss(f);
-  if (f.g) return `linear-gradient(${f.a + 90}deg, ${f.g.join(', ')})`;
+  if (f.g) return f.r ? `radial-gradient(circle, ${f.g.join(', ')})` : `linear-gradient(${f.a + 90}deg, ${f.g.join(', ')})`;
   if (f.colorStops) {
     const { x1, y1, x2, y2 } = f.coords;
     const a = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI + 90;
@@ -59,6 +75,7 @@ export function fillSpecOf(o) {
   return null;
 }
 
+const FRAME_FILL = '#e6dbfb';
 const shapeDef = (id) => SHAPES.find((s) => s.id === id) || SHAPES[0];
 const dashFor = (style, w) => (style === 'dashed' ? [w * 3, w * 2.2] : style === 'dotted' ? [0.01, w * 2.2] : null);
 
@@ -85,6 +102,13 @@ function makeText(s, x, y, w) {
     textAlign: s.align || 'left', charSpacing: s.spacing || 0, lineHeight: s.lh || 1.16,
   });
   if (typeof s.fill === 'object') t.fillSpec = s.fill;
+  if (s.shadow) t.set('shadow', new fabric.Shadow({ color: s.shadow[0], blur: s.shadow[1] || 0, offsetX: s.shadow[2] || 0, offsetY: s.shadow[3] ?? 0 }));
+  if (s.stroke) t.set({ stroke: s.stroke, strokeWidth: s.sw || 2, paintFirst: 'stroke', strokeLineJoin: 'round' });
+  if (s.underline) t.set('underline', true);
+  if (s.fit) { // shrink until the words sit on the lines they were written on
+    const want = s.text.split('\n').length;
+    for (let i = 0; i < 40 && t.textLines.length > want; i++) { t.set('fontSize', t.fontSize * 0.95); t.initDimensions(); }
+  }
   return t;
 }
 
@@ -94,7 +118,9 @@ export function buildItems(items) {
     if (it.t === 'text') o = makeText(it, it.x, it.y, it.w);
     else if (it.t === 'circle') o = new fabric.Ellipse({ left: it.x, top: it.y, rx: it.r, ry: it.r, fill: toFill(it.fill), strokeWidth: 0, name: 'Circle' });
     else if (it.t === 'rect') o = new fabric.Rect({ left: it.x, top: it.y, width: it.w, height: it.h, rx: it.rx || 0, ry: it.rx || 0, fill: toFill(it.fill), stroke: it.stroke, strokeWidth: it.sw || 0, name: 'Rectangle' });
+    else if (it.t === 'frame') { o = makeShape(it.shape, { ...it, fill: it.fill || FRAME_FILL }); o.set({ frame: it.shape, name: 'Frame' }); }
     else o = makeShape(it.shape, it);
+    if (it.stroke && it.t !== 'text' && it.t !== 'rect') o.set({ stroke: it.stroke, strokeWidth: it.sw || 2 });
     o.set({ opacity: it.opacity ?? 1, angle: it.angle || 0, id: uid() });
     return o;
   });
@@ -108,11 +134,20 @@ export function makeBg(w, h, fill) {
 
 export async function renderTemplateThumb(t, max = 360) {
   const el = document.createElement('canvas');
+  await fontsIn(t.items);
   const sc = new fabric.StaticCanvas(el, { width: t.w, height: t.h, enableRetinaScaling: false });
   sc.add(makeBg(t.w, t.h, t.bg), ...buildItems(t.items));
   const url = sc.toDataURL({ format: 'png', multiplier: max / Math.max(t.w, t.h) });
   sc.dispose();
   return url;
+}
+
+/** Lighten (amount > 0) or darken (amount < 0) a hex color. */
+function shade(hex, amount) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return amount < 0 ? '#2a2438' : '#cdb9f5';
+  const mix = amount < 0 ? 0 : 255;
+  const k = Math.abs(amount);
+  return `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - k) + mix * k).toString(16).padStart(2, '0')).join('')}`;
 }
 
 const walk = (objs, fn) => { for (const o of objs) { fn(o); if (o.objects) walk(o.objects, fn); } };
@@ -149,7 +184,7 @@ export class Editor {
     c.on('selection:cleared', sel);
     c.on('object:modified', () => { this.clearGuides(); this.commit(); this.on.selection?.(); });
     c.on('text:changed', () => this.on.change?.());
-    c.on('text:editing:exited', () => this.commit());
+    c.on('text:editing:exited', (e) => { const o = e.target; if (o?.curve) { const at = o.getCenterPoint(); this.applyCurve(o); o.setPositionByOrigin(at, 'center', 'center'); o.setCoords(); } this.commit(); });
     c.on('object:moving', (e) => { this.moving = true; this.snap(e.target); this.on.move?.(); });
     c.on('object:scaling', () => { this.moving = true; if (this.cropping) this.updateCropPreview(); this.on.move?.(); });
     c.on('object:rotating', (e) => {
@@ -269,7 +304,8 @@ export class Editor {
     if (o instanceof fabric.FabricImage) return 'image';
     if (o instanceof fabric.Group) return 'group';
     if (o instanceof fabric.Line) return 'line';
-    if (o.name === 'Drawing') return 'drawing';
+    if (o.name === 'Drawing' || o.name === 'Icon') return 'drawing';
+    if (o.frame) return 'frame';
     return 'shape';
   }
 
@@ -290,6 +326,7 @@ export class Editor {
     this.c.discardActiveObject();
     this.c.remove(...this.c.getObjects());
     this.setSize(doc.w, doc.h);
+    await fontsIn(doc.objects);
     const objs = doc.objects?.length ? await fabric.util.enlivenObjects(doc.objects) : [makeBg(doc.w, doc.h, doc.bg || '#ffffff')];
     objs.forEach((o) => this.prep(o));
     this.c.add(...objs);
@@ -515,8 +552,9 @@ export class Editor {
     const base = Math.min(this.w, this.h * 1.6);
     const size = Math.max(12, Math.round(base * spec.size));
     const width = Math.min(this.w * 0.8, Math.max(size * 3, spec.text.length * size * 0.62));
-    const t = makeText({ ...spec, size, align: 'center' }, 0, 0, width);
+    const t = makeText({ ...spec, size, align: spec.align || 'center' }, 0, 0, width);
     this.center(t);
+    this.refont(t, true);
     return this.place(t);
   }
 
@@ -535,7 +573,50 @@ export class Editor {
     return this.place(t);
   }
 
+  /** An empty photo frame: tap a photo while it is selected and the photo drops into the shape. */
+  addFrame(id) {
+    const def = shapeDef(id);
+    const s = Math.round(Math.min(this.w, this.h) * 0.42);
+    const o = makeShape(id, { w: s * (def.wide ? 1.5 : 1), h: s / (def.wide ? 1.5 : 1), fill: FRAME_FILL });
+    o.set({ frame: id, name: 'Frame' });
+    this.center(o);
+    return this.place(o);
+  }
+
+  /** Put a photo into a frame (an empty one, or one that already holds a photo). */
+  async fillFrame(frame, url) {
+    if (frame instanceof fabric.FabricImage) { this.c.setActiveObject(frame); await this.replaceImage(url, true); return frame; }
+    const img = await fabric.FabricImage.fromURL(url);
+    const [fw, fh] = [frame.getScaledWidth(), frame.getScaledHeight()];
+    const want = fw / fh;
+    let [w, h] = [img.width, img.height];
+    if (w / h > want) w = h * want; else h = w / want;
+    img.set({ cropX: (img.width - w) / 2, cropY: (img.height - h) / 2, width: w, height: h, scaleX: fw / w, scaleY: fh / h, angle: frame.angle, opacity: frame.opacity, name: 'Photo', frame: frame.frame, mask: frame.frame, id: uid() });
+    img.setPositionByOrigin(frame.getCenterPoint(), 'center', 'center');
+    this.applyClip(img);
+    img.setCoords();
+    const at = this.c.getObjects().indexOf(frame);
+    this.c.remove(frame);
+    this.c.insertAt(at, img);
+    this.c.setActiveObject(img);
+    this.commit();
+    this.on.selection?.();
+    return img;
+  }
+
+  /** A line icon from the icon library: one path, drawn with a stroke so its color and weight can change. */
+  addIcon(d, name = 'Icon') {
+    const size = Math.round(Math.min(this.w, this.h) * 0.22);
+    const o = new fabric.Path(d, { fill: null, stroke: '#2a2438', strokeWidth: 2, strokeLineCap: 'round', strokeLineJoin: 'round', strokeUniform: false, name: 'Icon', iconName: name });
+    const k = size / 24;
+    o.set({ scaleX: k, scaleY: k });
+    this.center(o);
+    return this.place(o);
+  }
+
   async addImage(url, at) {
+    const sel = this.active();
+    if (sel?.frame && !at) return this.fillFrame(sel, url);
     const img = await fabric.FabricImage.fromURL(url);
     const s = Math.min((this.w * 0.7) / img.width, (this.h * 0.7) / img.height, 1);
     img.set({ scaleX: s, scaleY: s, name: 'Photo' });
@@ -552,6 +633,7 @@ export class Editor {
     this.c.discardActiveObject();
     this.c.remove(...this.c.getObjects());
     this.setSize(t.w, t.h);
+    await fontsIn(t.objects || t.items);
     if (t.objects) {
       const objs = await fabric.util.enlivenObjects(JSON.parse(JSON.stringify(t.objects)));
       objs.forEach((o) => { if (!o.isBg) o.id = uid(); this.prep(o); });
@@ -603,13 +685,31 @@ export class Editor {
   }
 
   // ---------- editing ----------
+  /** Redraw a text box once its bundled font has arrived (it is measured with a stand-in until then). */
+  refont(o, recenter = false) {
+    if (!(o instanceof fabric.Textbox)) return;
+    ensureFont(o.fontFamily, o.fontWeight, o.fontStyle).then((web) => {
+      if (!web || !o.canvas) return;
+      const c = o.getCenterPoint();
+      if (o.curve) this.applyCurve(o); else o.initDimensions();
+      if (recenter || o.curve) o.setPositionByOrigin(c, 'center', 'center');
+      o.setCoords();
+      o.dirty = true;
+      this.c.requestRenderAll();
+      this.on.move?.();
+    });
+  }
+
   set(props, final = true) {
+    const font = 'fontFamily' in props || 'fontWeight' in props || 'fontStyle' in props;
     for (const o of this.targets()) {
       for (const [k, v] of Object.entries(props)) {
         if (k === 'fill') o.fillSpec = v && typeof v === 'object' ? v : undefined;
         o.set(k, k === 'fill' || k === 'stroke' ? toFill(v) : v);
       }
+      if (o.curve && (font || 'fontSize' in props || 'charSpacing' in props || 'text' in props)) this.applyCurve(o);
       o.setCoords();
+      if (font) this.refont(o);
     }
     this.c.requestRenderAll();
     if (final) this.commit();
@@ -659,21 +759,105 @@ export class Editor {
     for (const o of this.targets()) {
       if (!(o instanceof fabric.Textbox)) continue;
       const fs = o.fontSize;
-      const wasHollow = o.effect === 'hollow';
-      const colour = wasHollow ? o.stroke : typeof o.fill === 'string' ? o.fill : '#6a4bc4';
-      if (wasHollow) o.set('fill', o.stroke);
+      const was = o.effect;
+      // Effects that borrow the fill (hollow, splice, neon) hand the color back first.
+      if (was === 'hollow' || was === 'splice') o.set('fill', o.stroke);
+      if (was === 'neon' && o.shadow) o.set('fill', o.shadow.color);
+      const colour = typeof o.fill === 'string' && o.fill !== 'rgba(0,0,0,0)' ? o.fill : '#6a4bc4';
+      const sh = (color, blur, x, y) => o.set('shadow', new fabric.Shadow({ color, blur: fs * blur, offsetX: fs * x, offsetY: fs * y }));
+      const line = (color, w, first = 'stroke') => o.set({ stroke: color, strokeWidth: Math.max(1, fs * w), paintFirst: first, strokeLineJoin: 'round' });
       o.set({ shadow: null, stroke: null, strokeWidth: 0, textBackgroundColor: '', paintFirst: 'fill' });
-      if (name === 'shadow') o.set('shadow', new fabric.Shadow({ color: 'rgba(42,36,56,.35)', blur: fs * 0.12, offsetX: 0, offsetY: fs * 0.06 }));
-      if (name === 'lift') o.set('shadow', new fabric.Shadow({ color: 'rgba(42,36,56,.28)', blur: fs * 0.5, offsetX: 0, offsetY: fs * 0.02 }));
-      if (name === 'glow') o.set('shadow', new fabric.Shadow({ color: colour, blur: fs * 0.4, offsetX: 0, offsetY: 0 }));
-      if (name === 'echo') o.set('shadow', new fabric.Shadow({ color: 'rgba(142,111,224,.45)', blur: 0, offsetX: fs * 0.06, offsetY: fs * 0.06 }));
-      if (name === 'outline') o.set({ stroke: '#2a2438', strokeWidth: Math.max(1, fs * 0.07), paintFirst: 'stroke', strokeLineJoin: 'round' });
-      if (name === 'hollow') { o.fillSpec = undefined; o.set({ stroke: colour, strokeWidth: Math.max(1, fs * 0.03), fill: 'rgba(0,0,0,0)', strokeLineJoin: 'round' }); }
+      if (name === 'shadow') sh('rgba(42,36,56,.35)', 0.12, 0, 0.06);
+      if (name === 'lift') sh('rgba(42,36,56,.28)', 0.5, 0, 0.02);
+      if (name === 'glow') sh(colour, 0.4, 0, 0);
+      if (name === 'echo') sh('rgba(142,111,224,.45)', 0, 0.06, 0.06);
+      if (name === 'outline') line('#2a2438', 0.07);
+      if (name === 'hollow') { o.fillSpec = undefined; line(colour, 0.03, 'fill'); o.set('fill', 'rgba(0,0,0,0)'); }
       if (name === 'highlight') o.set('textBackgroundColor', '#fff1b8');
+      if (name === 'neon') { o.fillSpec = undefined; sh(colour, 0.45, 0, 0); o.set('fill', '#ffffff'); }
+      if (name === 'block') sh(shade(colour, -0.45), 0, 0.045, 0.045);
+      if (name === 'splice') { o.fillSpec = undefined; line(colour, 0.025, 'fill'); o.set('fill', 'rgba(0,0,0,0)'); sh(shade(colour, 0.45), 0, 0.05, 0.05); }
+      if (name === 'sticker') { line('#ffffff', 0.16); sh('rgba(42,36,56,.3)', 0.1, 0, 0.04); }
+      if (name === 'retro') { line('#2a2438', 0.05); sh('#f6a5c0', 0, 0.07, 0.07); }
+      if (name === 'soft') sh(shade(colour, 0.2) , 0.22, 0, 0.09);
+      if (name === 'long') sh('rgba(42,36,56,.22)', 0, 0.12, 0.12);
+      if (name === 'press') sh('rgba(255,255,255,.75)', 0, 0, 0.022);
       o.effect = name === 'none' ? undefined : name;
       o.dirty = true;
     }
     this.commit();
+  }
+
+  /** Bend a line of text into an arc. amount runs from -100 (smile) to 100 (arch); 0 is straight. */
+  setCurve(amount, final = true) {
+    for (const o of this.targets()) {
+      if (!(o instanceof fabric.Textbox)) continue;
+      const c = o.getCenterPoint();
+      o.curve = amount || undefined;
+      this.applyCurve(o);
+      o.setPositionByOrigin(c, 'center', 'center');
+      o.setCoords();
+    }
+    this.c.requestRenderAll();
+    if (final) this.commit();
+  }
+
+  applyCurve(o) {
+    if (!o.curve) {
+      if (o.path) { o.set('path', null); o.width = 1e5; o.initDimensions(); o.set('width', Math.min(this.w * 0.9, o.calcTextWidth() + o.fontSize * 0.3)); o.initDimensions(); }
+      return;
+    }
+    // A full-strength curve wraps the text three quarters of the way round a circle.
+    o.set('path', null); o.width = 1e5; o.initDimensions();
+    const slack = o.fontSize * 0.5 + Math.abs(o.charSpacing || 0) * o.fontSize / 1000;
+    const lineWidth = Math.max(40, o.calcTextWidth()) + slack;
+    const angle = (Math.abs(o.curve) / 100) * Math.PI * 1.5;
+    const r = Math.max(lineWidth / angle, o.fontSize * 0.6);
+    const up = o.curve > 0;
+    const [a0, a1] = up ? [-Math.PI / 2 - angle / 2, -Math.PI / 2 + angle / 2] : [Math.PI / 2 + angle / 2, Math.PI / 2 - angle / 2];
+    const p = (a) => `${(r * Math.cos(a)).toFixed(2)} ${(r * Math.sin(a)).toFixed(2)}`;
+    const path = new fabric.Path(`M ${p(a0)} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${angle > Math.PI ? 1 : 0} ${up ? 1 : 0} ${p(a1)}`, { fill: '', stroke: '', strokeWidth: 0, visible: false });
+    o.set({ path, pathAlign: 'center', pathSide: 'left', pathStartOffset: slack / 2 });
+    o.initDimensions();
+  }
+
+  /** Recolor the whole design from a palette: lightest color to lightest, darkest to darkest. */
+  applyPalette(colors) {
+    const lum = (c) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return 0.299 * r + 0.587 * g + 0.114 * b; };
+    const used = this.docColors().sort((a, b) => lum(b) - lum(a));
+    if (!used.length) return 0;
+    const pal = [...colors].sort((a, b) => lum(b) - lum(a));
+    const at = used.map((_, i) => (used.length === 1 ? 0 : Math.round((i / (used.length - 1)) * (pal.length - 1))));
+    // With more colors than the theme has, two can land on the same one. Nothing may land on the page color, or it would vanish.
+    const page = typeof this.bg?.fill === 'string' ? used.indexOf(this.bg.fill.toLowerCase()) : -1;
+    if (page >= 0) at.forEach((v, i) => { if (i !== page && v === at[page]) { const to = v + (i > page ? 1 : -1); at[i] = to >= 0 && to < pal.length ? to : v + (i > page ? -1 : 1); } });
+    const map = new Map(used.map((c, i) => [c, pal[at[i]]]));
+    const swap = (v) => (typeof v === 'string' && map.has(v.toLowerCase()) ? map.get(v.toLowerCase()) : null);
+    const visit = (o) => {
+      const f = swap(o.fill); if (f) o.set('fill', f);
+      const st = swap(o.stroke); if (st) o.set('stroke', st);
+      if (o.fillSpec?.g) { o.fillSpec = { ...o.fillSpec, g: o.fillSpec.g.map((_, i, all) => pal[Math.round((i / Math.max(1, all.length - 1)) * (pal.length - 2))]) }; o.set('fill', toFill(o.fillSpec)); }
+      o.dirty = true;
+      o.getObjects?.().forEach(visit);
+    };
+    this.c.getObjects().forEach(visit);
+    this.c.requestRenderAll();
+    this.commit();
+    this.on.selection?.();
+    return used.length;
+  }
+
+  /** Give the selected text a font style: font, weight, slant, spacing and capitals. */
+  applyTextStyle(st) {
+    const boxes = this.targets().filter((o) => o instanceof fabric.Textbox && o.name !== 'Sticker');
+    for (const o of boxes) {
+      o.set({ fontFamily: st.font, fontWeight: st.weight, fontStyle: st.italic ? 'italic' : 'normal', charSpacing: st.spacing || 0 });
+      if (st.upper) o.set('text', o.text.toUpperCase());
+      this.refont(o);
+      o.setCoords();
+    }
+    if (boxes.length) { this.c.requestRenderAll(); this.commit(); this.on.selection?.(); }
+    return boxes.length;
   }
 
   buildFilters(o) {
@@ -703,7 +887,9 @@ export class Editor {
     for (const o of this.targets()) {
       if (!(o instanceof fabric.FabricImage)) continue;
       // Looks replace each other; a colour overlay survives a change of look.
-      o.fx = replace ? { ...patch, ...(o.fx?.tint ? { tint: o.fx.tint } : {}) } : { ...(o.fx || {}), ...patch };
+      // A look that brings its own tint uses it, and a tint left by an earlier look goes with that look.
+      const own = o.fx?.tint && !IMAGE_PRESETS.some((p) => p.fx.tint && JSON.stringify(p.fx.tint) === JSON.stringify(o.fx.tint)) ? { tint: o.fx.tint } : {};
+      o.fx = replace ? { ...own, ...patch } : { ...(o.fx || {}), ...patch };
       this.buildFilters(o);
     }
     this.c.requestRenderAll();
@@ -946,6 +1132,7 @@ export class Editor {
         if (o instanceof fabric.FabricImage && /^fill/.test(k)) continue;
         o.set(k, k === 'shadow' && v ? new fabric.Shadow(v.toObject()) : v);
       }
+      this.refont(o);
       o.dirty = true;
     }
     this.commit();
@@ -962,7 +1149,7 @@ export class Editor {
 
   select(o) {
     this.c.discardActiveObject();
-    if (o.visible) this.c.setActiveObject(o);
+    if (o?.visible) this.c.setActiveObject(o);
     this.c.requestRenderAll();
   }
 
@@ -1044,13 +1231,20 @@ export class Editor {
     this.on.selection?.();
   }
 
-  async replaceImage(url) {
+  async replaceImage(url, keepShape = false) {
     const o = this.active();
     if (!(o instanceof fabric.FabricImage)) return;
     const shown = o.getScaledWidth();
+    const shownH = o.getScaledHeight();
     const c = o.getCenterPoint();
     await o.setSrc(url);
     o.set({ cropX: 0, cropY: 0 });
+    if (keepShape || o.frame) { // keep the frame's outline: crop the new photo to the same proportions
+      const want = shown / shownH;
+      let [w, h] = [o.width, o.height];
+      if (w / h > want) w = h * want; else h = w / want;
+      o.set({ cropX: (o.width - w) / 2, cropY: (o.height - h) / 2, width: w, height: h });
+    }
     const s = shown / o.width;
     o.set({ scaleX: s, scaleY: s });
     o.setPositionByOrigin(c, 'center', 'center');

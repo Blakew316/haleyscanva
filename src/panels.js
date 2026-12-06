@@ -2,7 +2,7 @@
 import { h, CMD, toast, confirmSheet, popMenu, pickFile, uid } from './dom.js';
 import { icon } from './icons.js';
 import { renderTemplateThumb, fillSpecOf } from './editor.js';
-import { TEMPLATES, TEMPLATE_CATS, TEXT_STYLES, TEXT_COMBOS, SHAPES, STICKER_GROUPS, BG_COLORS, BG_GRADIENTS, PATTERN_KINDS, PATTERN_PALETTES } from './data.js';
+import { TEMPLATES, TEMPLATE_CATS, TEXT_STYLES, TEXT_COMBOS, COMBO_GROUPS, SHAPES, MASKS, STICKER_GROUPS, BG_COLORS, BG_GRADIENTS, PATTERN_KINDS, PATTERN_PALETTES } from './data.js';
 import { S, narrow, savePrefs } from './state.js';
 import { store } from './store.js';
 import { slider, segText, swatch, colorField, tbtn } from './controls.js';
@@ -21,9 +21,14 @@ export const templateThumb = (t) => {
   return thumbs.get(t.id);
 };
 
-export const lazyImg = (promise, alt) => {
+// Pictures that are costly to make are only made once their tile is close to being seen.
+const seen = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { seen.unobserve(e.target); e.target.load(); }
+}, { rootMargin: '500px' });
+export const lazyImg = (make, alt) => {
   const img = h('img', { alt, draggable: false });
-  Promise.resolve(promise).then((u) => (img.src = u));
+  img.load = () => Promise.resolve(make()).then((u) => { img.src = u; }, () => {});
+  seen.observe(img);
   return img;
 };
 
@@ -46,7 +51,7 @@ export function templateGrid(cat, onPick, cls = 'grid2') {
   if (!list.length) return h('p', { class: 'hint' }, 'None yet');
   return h('div', { class: cls }, list.map((t) => h('div', { class: 'tpl-wrap' },
     h('button', { class: 'tpl', 'data-tpl': t.id, onclick: () => onPick(t) },
-      h('span', { class: 'tpl-thumb' }, t.mine ? h('img', { src: t.thumb, alt: '', draggable: false }) : lazyImg(templateThumb(t), '')),
+      h('span', { class: 'tpl-thumb' }, t.mine ? h('img', { src: t.thumb, alt: '', draggable: false }) : lazyImg(() => templateThumb(t), '')),
       h('span', { class: 'tpl-name' }, t.name, t.mine && h('em', {}, 'Mine'))),
     t.mine && h('button', { class: 'icon-btn tiny tpl-del', title: 'Delete template', 'aria-label': `Delete template ${t.name}`, html: icon('trash', 14),
       onclick: async () => {
@@ -166,7 +171,7 @@ function layersPanel() {
 function uploadsPanel() {
   return [
     h('h3', {}, 'Uploads'),
-    h('button', { class: 'btn primary wide', 'data-k': 'upload', onclick: async () => S.fn.addFiles(await pickFile('image/*', true), null, false) }, h('span', { html: icon('upload', 16) }), 'Upload photos'),
+    h('button', { class: 'btn primary wide', 'data-k': 'upload', onclick: async () => S.fn.addFiles(await pickFile('image/*,.heic,.heif,.svg', true), null, false) }, h('span', { html: icon('upload', 16) }), 'Upload photos'),
     S.assets.length
       ? h('div', { class: 'grid2' }, S.assets.map((a) => h('div', { class: 'lib-wrap' },
         h('button', { class: 'lib', 'aria-label': `Add ${a.name} to the page`, title: a.name, 'data-asset': a.id, onclick: add(() => ed().addImage(a.url)) }, h('img', { src: a.url, alt: '', draggable: false, loading: 'lazy' })),
@@ -188,6 +193,61 @@ function uploadsPanel() {
   ];
 }
 
+// ---------- text ----------
+let comboGroup = 'Elegant';
+const styled = (spec) => { const st = S.textStyle; return st ? { ...spec, font: st.font, weight: st.weight, italic: st.italic, spacing: st.spacing, text: st.upper ? spec.text.toUpperCase() : spec.text } : spec; };
+
+function textPanel() {
+  const sel = ed().targets().some((o) => ed().kind(o) === 'text' && o.name !== 'Sticker');
+  const st = S.textStyle;
+  return [
+    h('h3', {}, 'Text'),
+    TEXT_STYLES.map((t) => h('button', { class: `text-add ${t.cls}`, style: st ? st.css : '', onclick: add(() => ed().addText(styled(t.spec))) }, t.label)),
+    h('h4', {}, 'Font styles'),
+    h('div', { class: 'chips', role: 'group', 'aria-label': 'Font style groups' }, COMBO_GROUPS.map((g) => h('button', { class: 'chip', 'aria-pressed': String(g === comboGroup), onclick: () => { comboGroup = g; renderPanel(); } }, g))),
+    // Picking a style never adds anything: it restyles the selected text, and is used for the next text added.
+    h('div', { class: 'grid2' }, TEXT_COMBOS.filter((c) => c.group === comboGroup).map((c) => h('button', { class: 'combo', 'data-combo': c.label, 'aria-pressed': String(st?.label === c.label), title: c.font,
+      onclick: () => { const on = st?.label === c.label; S.textStyle = on && !sel ? null : c; if (sel) ed().applyTextStyle(c); renderPanel(); } },
+      h('span', { class: 'combo-sample', style: c.css }, c.sample), h('span', { class: 'combo-name' }, c.font)))),
+  ];
+}
+
+// ---------- elements ----------
+let elTab = 'Shapes';
+let iconQuery = '';
+let iconShown = 120;
+let iconLib = null;
+const FRAMES = ['rect', 'rounded', ...MASKS.filter((m) => m !== 'rounded')];
+
+// Shown first, before the rest of the library in alphabetical order.
+const POPULAR = 'heart star sparkles sun moon cloud flower flower-2 leaf tree-pine gift cake party-popper balloon crown gem camera image music mic video phone mail map-pin house store shopping-bag shopping-cart tag percent badge-check check circle-check x plus arrow-right arrow-left arrow-up arrow-down calendar clock bell bookmark book-open pencil brush palette scissors coffee cup-soda utensils pizza cookie ice-cream-cone wine apple cherry carrot dog cat bird fish paw-print baby smile laugh thumbs-up hand-heart users user globe plane car bike ship anchor umbrella snowflake flame droplet zap rainbow mountain waves tent key lock lightbulb rocket trophy medal target flag megaphone message-circle send share-2 link wifi instagram facebook youtube twitter'.split(' ');
+
+function iconGrid() {
+  if (!iconLib) { import('./iconlib.gen.js').then((m) => { const rank = new Map(POPULAR.map((n, i) => [n, i])); iconLib = [...m.ICONS].sort((a, b) => (rank.get(a[0]) ?? 999) - (rank.get(b[0]) ?? 999)); if (S.tab === 'shapes' && elTab === 'Icons') renderPanel(); }); return h('div', { class: 'grid5 icons', 'data-k': 'icons' }); }
+  const words = iconQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length ? iconLib.filter(([name, tags]) => words.every((w) => name.includes(w) || tags.includes(w))) : iconLib;
+  return [
+    h('div', { class: 'grid5 icons', 'data-k': 'icons' }, found.slice(0, iconShown).map(([name, , d]) => h('button', { class: 'shape icon-tile', title: name.replace(/-/g, ' '), 'aria-label': `Add ${name.replace(/-/g, ' ')} icon`, 'data-icon': name, onclick: add(() => ed().addIcon(d, name)),
+      html: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>` }))),
+    found.length > iconShown ? h('button', { class: 'btn small wide', 'data-k': 'more-icons', onclick: () => { iconShown += 240; renderPanel(); } }, 'Show more') : null,
+    found.length ? null : h('p', { class: 'hint' }, 'No results'),
+  ];
+}
+
+function elementsPanel() {
+  const grid = (list, fn, attr) => h('div', { class: 'grid4' }, list.map((sh) => h('button', { class: 'shape', title: sh.name, 'aria-label': `Add ${sh.name}`, [attr]: sh.id, onclick: add(() => fn(sh.id)), html: shapeSvg(sh) })));
+  const search = h('input', { class: 'field', type: 'search', placeholder: 'Search icons', 'aria-label': 'Search icons', value: iconQuery,
+    oninput: () => { iconQuery = search.value; iconShown = 120; const host = S.$.panel.querySelector('.icon-host'); host.replaceChildren(...[iconGrid()].flat(3).filter(Boolean)); } });
+  return [
+    h('h3', {}, 'Elements'),
+    h('div', { class: 'chips', role: 'group', 'aria-label': 'Element kinds' }, ['Shapes', 'Lines', 'Frames', 'Icons'].map((t) => h('button', { class: 'chip', 'aria-pressed': String(t === elTab), 'data-el': t, onclick: () => { elTab = t; renderPanel(); } }, t))),
+    elTab === 'Shapes' && grid(SHAPES.filter((sh) => !sh.group), (id) => ed().addShape(id), 'data-shape'),
+    elTab === 'Lines' && grid(SHAPES.filter((sh) => sh.group === 'lines'), (id) => ed().addShape(id), 'data-shape'),
+    elTab === 'Frames' && grid(FRAMES.map((id) => SHAPES.find((sh) => sh.id === id)), (id) => ed().addFrame(id), 'data-frame'),
+    elTab === 'Icons' && [search, h('div', { class: 'icon-host' }, iconGrid())],
+  ];
+}
+
 export function renderPanel() {
   const $ = S.$;
   if (!ed() || !$.panel) return;
@@ -198,20 +258,8 @@ export function renderPanel() {
       catChips(S.prefs.tplCat, (c) => { S.prefs.tplCat = c; savePrefs(); renderPanel(); }),
       tbtn('star', 'Save this design as a template', () => S.fn.saveTemplate(), { class: 'btn small wide', 'data-k': 'save-template' }),
       templateGrid(S.prefs.tplCat, add((t) => ed().applyTemplate(t)))],
-    text: () => [
-      h('h3', {}, 'Text'),
-      TEXT_STYLES.map((s) => h('button', { class: `text-add ${s.cls}`, onclick: add(() => ed().addText(s.spec)) }, s.label)),
-      h('h4', {}, 'Font styles'),
-      h('div', { class: 'grid2' }, TEXT_COMBOS.map((s) => h('button', { class: 'combo', 'data-combo': s.label, onclick: add(() => ed().addText(s.spec)) },
-        h('span', { class: 'combo-sample', style: s.css }, s.sample), h('span', { class: 'combo-name' }, s.font)))),
-    ],
-    shapes: () => [
-      h('h3', {}, 'Elements'),
-      h('h4', {}, 'Shapes'),
-      h('div', { class: 'grid4' }, SHAPES.filter((s) => !s.group).map((s) => h('button', { class: 'shape', title: s.name, 'aria-label': `Add ${s.name}`, 'data-shape': s.id, onclick: add(() => ed().addShape(s.id)), html: shapeSvg(s) }))),
-      h('h4', {}, 'Lines & arrows'),
-      h('div', { class: 'grid4' }, SHAPES.filter((s) => s.group === 'lines').map((s) => h('button', { class: 'shape', title: s.name, 'aria-label': `Add ${s.name}`, 'data-shape': s.id, onclick: add(() => ed().addShape(s.id)), html: shapeSvg(s) }))),
-    ],
+    text: textPanel,
+    shapes: elementsPanel,
     photo: uploadsPanel,
     sticker: () => [
       h('h3', {}, 'Stickers'),

@@ -6,13 +6,14 @@ Live at https://blakew316.github.io/haleyscanva/
 
 ## What it does
 
-- **Start fast** – sizes for Instagram, Facebook, YouTube, shop banners, flyers and cards, or any custom size, plus 17 templates in four categories. Any design can be saved as a template of your own.
-- **Text** – 62 fonts that ship with macOS and iPadOS, grouped as Sans Serif, Serif, Display, Script & Handwriting and Monospaced. Weight, size, bold, italic, underline, strikethrough, alignment, capitals, spacing, colors, gradients, and eight effects (shadow, lift, outline, hollow, highlight, glow, echo).
-- **Photos** – upload, drag in or paste. Crop to fixed proportions, cut to twelve shapes, 16 filters, ten adjustments, tint, border and shadow.
+- **Start fast** – 30 sizes for social posts, banners, print, business and screens, or any custom size, plus 170 templates in ten categories (social, stories, banners, invitations, cards, flyers, business, holidays, labels, photo). Any design can be saved as a template of your own.
+- **Text** – 247 fonts: 185 bundled with the app (so they look the same everywhere and work offline) plus the ones that ship with macOS and iPadOS, grouped as Sans Serif, Serif, Display, Script, Handwriting and Monospaced, with search and recent fonts. 76 font styles restyle the selected text or set the look of the next text added. Weight, size, alignment, capitals, spacing, colors, gradients, 16 effects, adjustable outline and shadow, highlight, curved text and blend modes.
+- **Color** – a full color grid, 48 palettes, 54 gradients, a gradient builder with two or three colors (straight or round), saved colors, and color themes that recolor a whole design at once.
+- **Photos** – upload, drag in or paste (PNG, JPG, HEIC, WebP, GIF, SVG). Crop to fixed proportions, cut to 29 shapes, 30 filters, ten adjustments, tint, border, shadow and blend modes. Photo frames hold a picture in any shape and can be refilled.
 - **Cut-out and bulk color** – remove a plain background, tap an area to erase it or fill it with color, fill a cut-out with one solid color, and change any color everywhere in a design at once.
 - **Uploads** – everything uploaded is kept in a library and can be added to any design with one click or tap.
-- **Backgrounds** – 30 colors, 24 gradients, 12 patterns in 8 color sets, custom colors and gradients, or a photo. Favorites save to My backgrounds.
-- **Elements, stickers and drawing** – 31 shapes, lines and arrows, 86 stickers, and a pen, marker and highlighter.
+- **Backgrounds** – 30 colors, 54 gradients, 12 patterns in 16 color sets, custom colors and gradients, or a photo. Favorites save to My backgrounds.
+- **Elements, stickers and drawing** – 77 shapes, lines and arrows, 29 photo frames, 2,181 searchable icons, 315 stickers, and a pen, marker and highlighter.
 - **Arrange** – snapping guides, exact position and size, alignment, even spacing, layer order, grouping, locking, copy and paste style, and a layers list.
 - **Export** – PNG, JPG, PDF or SVG, at any pixel size, at 72, 96, 150 or 300 DPI, in full color or grayscale, with an optional transparent background. Copy and Share are offered where the device supports them.
 - **Find anything** – ⌘K searches every tool, template and command.
@@ -52,7 +53,7 @@ It builds the editor, signs the app with the Apple Development certificate from 
 npm test
 ```
 
-Builds the app and drives it in Chromium (Playwright must be installed) on a desktop screen and an iPad-sized touch screen: every template, font, effect, shape, filter, crop shape, background and export format, plus saving and restoring. A second suite checks the iPad layout: no field is ever behind the keyboard, no label wraps onto a second line, and every window size (full screen, Split View, Slide Over, Stage Manager) keeps the app usable.
+Builds the app and drives it in Chromium (Playwright must be installed) on a desktop screen and an iPad-sized touch screen: every template, font, font style, effect, shape, frame, color control, filter, crop shape, background and export format, plus saving and restoring. `ONLY=Text,Colors npm test` runs just the named groups. A second suite checks the iPad layout: no field is ever behind the keyboard, no label wraps onto a second line, and every window size (full screen, Split View, Slide Over, Stage Manager) keeps the app usable.
 
 ## Shortcuts
 
@@ -71,4 +72,4 @@ Builds the app and drives it in Chromium (Playwright must be installed) on a des
 | ⌘E | Export |
 | ⌘/ | All shortcuts |
 
-Built with [Fabric.js](https://fabricjs.com) and Vite.
+Built with [Fabric.js](https://fabricjs.com) and Vite. Bundled fonts come from [Fontsource](https://fontsource.org) under their open licenses (see `src/fonts/LICENSES.txt`); icons are [Lucide](https://lucide.dev) (ISC). `node scripts/fonts.mjs <folder>` and `node scripts/icons.mjs <folder>` regenerate them from a folder where the `@fontsource/*` packages in `scripts/fonts.json` and `lucide-static` are installed.

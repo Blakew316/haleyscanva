@@ -608,3 +608,62 @@ textarea, .toast { white-space: normal; }
 .insp-tabs { top: 38px; padding-top: 4px; margin-top: -4px; }
 @media (max-width: 640px) { .rail-btn { flex: 1 0 auto; min-width: 68px; padding-left: 1px; padding-right: 1px; } }
 @media (max-width: 480px) { .preset-name { font-size: 13px; } .preset { padding-left: 10px; padding-right: 10px; } }
+
+/* ---------- round 5: fonts, colors, effects, icons, frames ---------- */
+.fold { margin-top: 10px; }
+.fold summary { display: flex; align-items: center; gap: 6px; height: 28px; font-size: 12px; font-weight: 600; color: var(--accent-ink); cursor: default; list-style: none; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::before { content: ''; width: 6px; height: 6px; border-right: 1.8px solid currentColor; border-bottom: 1.8px solid currentColor; transform: rotate(-45deg); transition: transform 0.12s; margin: 0 3px 0 2px; }
+.fold[open] summary::before { transform: rotate(45deg); }
+.hue-grid { display: grid; gap: 3px; }
+.hue-row { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; }
+.hue { aspect-ratio: 1; min-width: 0; border-radius: 5px; box-shadow: inset 0 0 0 0.5px rgba(40, 20, 90, 0.18); }
+.hue[aria-pressed='true'] { box-shadow: 0 0 0 2px #f6f2fc, 0 0 0 4px var(--accent); position: relative; z-index: 1; }
+.pal-list2 { display: grid; gap: 7px; }
+.pal-line { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 8px; }
+.pal-name { font-size: 11.5px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
+.pal-chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; }
+.pal-chips .hue { aspect-ratio: 1.5; }
+.sw-grid.mine { margin-top: 2px; }
+.sw-grid.mine .bg-wrap { position: relative; }
+.sw-grid.mine .sw { width: 100%; display: block; }
+.grad-build { margin-top: 10px; display: grid; gap: 8px; }
+.grad-build .row { flex-wrap: wrap; gap: 6px; }
+.grad-build .seg.text { flex: 1 1 120px; }
+.hex-row .btn { flex: none; }
+
+.themes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.theme { display: grid; gap: 4px; padding: 6px; border-radius: 9px; background: #fff; box-shadow: var(--shadow-sm); min-width: 0; text-align: left; }
+.theme-chips { display: grid; grid-template-columns: repeat(5, 1fr); height: 22px; border-radius: 5px; overflow: hidden; }
+.theme-name { font-size: 11px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
+
+.popover.font-pop { width: 300px; }
+.font-cats { flex-wrap: nowrap; overflow-x: auto; margin: 0 -4px 8px; padding: 0 4px 2px; scrollbar-width: none; }
+.font-cats::-webkit-scrollbar { display: none; }
+.font-cats .chip { flex: none; }
+.font-list button { content-visibility: auto; contain-intrinsic-size: auto 32px; font-size: 17px; }
+
+.combo[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--accent); }
+.combo-sample { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+.text-add { overflow: hidden; text-overflow: ellipsis; }
+.grid5.icons { gap: 6px; }
+.icon-tile { color: var(--ink); border-radius: 8px; }
+.icon-host { margin-top: 10px; display: grid; gap: 10px; }
+.icon-host .field, .panel > .field { margin-top: 0; }
+.numf.blend { margin-top: 8px; }
+.numf.blend .select { flex: 1; min-width: 0; }
+.fx-grid { grid-template-columns: repeat(4, 1fr); }
+.tfx-neon span { color: #fff; text-shadow: 0 0 6px var(--accent-strong), 0 0 2px var(--accent-strong); }
+.tfx-block span { text-shadow: 1px 1px 0 #3f2a7a, 2px 2px 0 #3f2a7a; }
+.tfx-splice span { color: transparent; -webkit-text-stroke: 1px var(--accent-strong); text-shadow: 2px 2px 0 #cdb9f5; }
+.tfx-sticker span { -webkit-text-stroke: 3px #fff; paint-order: stroke fill; filter: drop-shadow(0 1px 1.5px rgba(40, 20, 90, 0.4)); }
+.tfx-retro span { -webkit-text-stroke: 0.8px #2a2438; text-shadow: 2px 2px 0 #f6a5c0; }
+.tfx-soft span { text-shadow: 0 3px 5px rgba(142, 111, 224, 0.6); }
+.tfx-long span { text-shadow: 1px 1px 0 rgba(40, 20, 90, 0.2), 2px 2px 0 rgba(40, 20, 90, 0.2), 3px 3px 0 rgba(40, 20, 90, 0.2); }
+.tfx-press span { text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9); color: #b8a5ea; }
+.home .chips { margin-bottom: 14px; }
+@media (pointer: coarse) {
+  .fold summary { height: 36px; font-size: 13px; }
+  .sw-grid.mine .bg-del { opacity: 1; }
+}
+.font-group { z-index: 1; background: #fcfaff; }

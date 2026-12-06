@@ -58,7 +58,7 @@ export const store = {
   async backup() {
     const out = { app: 'lilac-studio', version: 2, saved: Date.now(), kv: {} };
     for (const s of STORES) out[s] = await store[s].list();
-    for (const k of ['name', 'prefs', 'myBackgrounds', 'recentColors']) out.kv[k] = await store.get(k);
+    for (const k of ['name', 'prefs', 'myBackgrounds', 'recentColors', 'myColors', 'recentFonts']) out.kv[k] = await store.get(k);
     return out;
   },
 
