@@ -384,6 +384,27 @@ export class Editor {
     else this.on.move?.();
   }
 
+  /** Slide the page so the selected object is on screen (used while the keyboard is up). */
+  reveal(o = this.active()) {
+    if (!o) return;
+    const { clientWidth: cw, clientHeight: ch } = this.stage;
+    const v = [...this.c.viewportTransform];
+    const b = o.getBoundingRect();
+    const m = 12;
+    const [l, t, r, d] = [b.left * v[0] + v[4], b.top * v[3] + v[5], (b.left + b.width) * v[0] + v[4], (b.top + b.height) * v[3] + v[5]];
+    let [dx, dy] = [0, 0];
+    if (d > ch - m) dy = ch - m - d;
+    if (t + dy < m) dy = m - t;
+    if (r > cw - m) dx = cw - m - r;
+    if (l + dx < m) dx = m - l;
+    if (!dx && !dy) return;
+    v[4] += dx; v[5] += dy;
+    const fitted = this.fitted;
+    this.c.setViewportTransform(v);
+    this.viewChanged();
+    this.revealed = fitted;
+  }
+
   fit() {
     const { clientWidth: cw, clientHeight: ch } = this.stage;
     const pad = cw < 700 ? 40 : 96;

@@ -223,7 +223,7 @@ async function showEditor(doc, template) {
   $.redo = h('button', { class: 'icon-btn', title: `Redo (⇧${CMD}Z)`, 'aria-label': 'Redo', html: icon('redo'), onclick: () => ed().redo() });
   $.status = h('span', { class: 'status', 'aria-live': 'polite' }, 'Saved');
   $.format = h('button', { class: 'icon-btn tb-labelled', title: 'Show or hide the Format panel', 'aria-label': 'Format panel', 'aria-pressed': String(S.inspOpen), onclick: () => setInsp(!S.inspOpen) }, h('span', { html: icon('format') }), h('span', {}, 'Format'));
-  $.export = h('button', { class: 'btn primary', 'data-k': 'export', onclick: exportSheet }, h('span', { html: icon('export', 16) }), 'Export');
+  $.export = h('button', { class: 'btn primary', 'data-k': 'export', onclick: exportSheet }, h('span', { html: icon('export', 16) }), h('span', {}, 'Export'));
   $.work = h('div', { class: 'work', 'data-panel': S.panelOpen ? 'open' : 'closed', 'data-insp': S.inspOpen ? 'open' : 'closed' }, $.rail, $.panel, $.stage, $.inspector);
 
   app.replaceChildren(h('div', { class: 'editor' },
@@ -579,6 +579,7 @@ document.addEventListener('paste', (e) => {
 
 let wasNarrow = narrow();
 window.addEventListener('resize', () => {
+  closePopovers();
   if (!ed() || narrow() === wasNarrow) return;
   wasNarrow = narrow();
   setPanel(!wasNarrow);
@@ -588,21 +589,34 @@ window.addEventListener('pagehide', () => { saveNow(); });
 window.addEventListener('beforeunload', () => { saveNow(); });
 document.addEventListener('visibilitychange', () => document.hidden && saveNow());
 
-// Keep fields and sheets above the on-screen keyboard.
+// Keep fields, sheets, popovers and the text being typed above the on-screen keyboard.
 const vv = window.visualViewport;
+let nativeKb = null;
+const keyboard = () => (nativeKb !== null ? nativeKb : vv ? Math.max(0, Math.round(innerHeight - vv.height)) : 0);
+function showField() {
+  const kb = keyboard();
+  const up = kb > 40;
+  document.documentElement.style.setProperty('--kb', `${up ? kb : 0}px`);
+  if (!up) { if (ed()?.revealed) { ed().revealed = false; ed().fit(); } return; }
+  window.scrollTo(0, 0);
+  const limit = innerHeight - kb;
+  for (const pop of document.querySelectorAll('.popover')) {
+    const r = pop.getBoundingClientRect();
+    if (r.bottom > limit - 8) pop.style.top = `${Math.max(8, limit - 8 - r.height)}px`;
+    pop.style.maxHeight = `${limit - 16}px`;
+  }
+  const a = document.activeElement;
+  if (!a || a === document.body) return;
+  if (a.dataset.fabric !== undefined || a === ed()?.active()?.hiddenTextarea) { setTimeout(() => ed()?.reveal(), 60); return; }
+  requestAnimationFrame(() => { a.scrollIntoView({ block: 'center', inline: 'nearest' }); window.scrollTo(0, 0); });
+}
+/** The iPad app reports the keyboard itself: how much of the window it covers, and the window's height. */
+window.lilacKeyboard = (overlap, height) => { nativeKb = Math.max(0, Math.round(innerHeight - (height - overlap))); showField(); };
 if (vv) {
-  const fit = () => {
-    const kb = Math.max(0, Math.round(innerHeight - vv.height));
-    const up = kb > 40;
-    document.documentElement.style.setProperty('--kb', `${up ? kb : 0}px`);
-    if (!up) return;
-    window.scrollTo(0, 0);
-    const a = document.activeElement;
-    if (a && a !== document.body && !a.dataset.fabric && !a.closest('dialog')) requestAnimationFrame(() => a.scrollIntoView({ block: 'center' }));
-  };
-  vv.addEventListener('resize', fit);
+  vv.addEventListener('resize', showField);
   vv.addEventListener('scroll', () => { if (vv.offsetTop) window.scrollTo(0, 0); });
 }
+document.addEventListener('focusin', () => setTimeout(showField, 0));
 
 // ---------- start ----------
 S.fn.reload = async () => { await loadState(); await showHome(); };

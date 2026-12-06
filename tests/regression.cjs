@@ -634,7 +634,7 @@ let __ratios = {};
 (async () => {
   if (!process.env.SKIP_BUILD) execSync('npx vite build', { cwd: root, stdio: 'ignore' });
   const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: root, stdio: 'ignore', detached: true });
-  await new Promise((r) => setTimeout(r, 2500));
+  for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 500)); try { if ((await fetch(URL)).ok) break; } catch { /* not up yet */ } }
   __ratios = { Free: 0, Original: 1, '1:1': 1, '4:3': 4 / 3, '3:4': 3 / 4, '16:9': 16 / 9, '9:16': 9 / 16, '3:1': 3 };
   let crash = null;
   try { await run(); } catch (e) { crash = e; }

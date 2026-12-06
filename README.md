@@ -52,7 +52,7 @@ It builds the editor, signs the app with the Apple Development certificate from 
 npm test
 ```
 
-Builds the app and drives it in Chromium (Playwright must be installed) on a desktop screen and an iPad-sized touch screen: every template, font, effect, shape, filter, crop shape, background and export format, plus saving and restoring.
+Builds the app and drives it in Chromium (Playwright must be installed) on a desktop screen and an iPad-sized touch screen: every template, font, effect, shape, filter, crop shape, background and export format, plus saving and restoring. A second suite checks the iPad layout: no field is ever behind the keyboard, no label wraps onto a second line, and every window size (full screen, Split View, Slide Over, Stage Manager) keeps the app usable.
 
 ## Shortcuts
 

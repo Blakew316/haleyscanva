@@ -112,10 +112,11 @@ export function palette() {
         if (e.key === 'ArrowDown') { idx = Math.min(shown.length - 1, idx + 1); mark(); e.preventDefault(); }
         if (e.key === 'ArrowUp') { idx = Math.max(0, idx - 1); mark(); e.preventDefault(); }
         if (e.key === 'Enter' && shown[idx]) { e.preventDefault(); run(shown[idx]); }
+        if (e.key === 'Escape') { e.preventDefault(); close(null); }
       } });
     draw();
     setTimeout(() => input.focus());
-    return h('div', { class: 'pal' }, input, list);
+    return h('div', { class: 'pal-body' }, input, list);
   }, 'palette');
 }
 

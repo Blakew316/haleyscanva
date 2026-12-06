@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/regression.cjs"
+    "test": "node tests/regression.cjs && SKIP_BUILD=1 node tests/layout.cjs"
   },
   "repository": {
     "type": "git",

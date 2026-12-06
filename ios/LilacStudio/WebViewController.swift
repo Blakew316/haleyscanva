@@ -34,6 +34,41 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
 
     override var prefersHomeIndicatorAutoHidden: Bool { false }
 
+    // MARK: Keyboard
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    /// Tell the editor how much of the window the keyboard covers, so it can keep what she is typing in view.
+    @objc private func keyboardChanged(_ note: Notification) {
+        var overlap: CGFloat = 0
+        if note.name != UIResponder.keyboardWillHideNotification,
+           let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+           let screen = view.window?.screen {
+            let frame = view.convert(end, from: screen.coordinateSpace)
+            overlap = max(0, min(view.bounds.height, view.bounds.maxY - frame.minY))
+        }
+        webView.evaluateJavaScript("window.lilacKeyboard && window.lilacKeyboard(\(Int(overlap)), \(Int(view.bounds.height)))", completionHandler: nil)
+    }
+
+    /// Split View, Slide Over and Stage Manager resize the window; the editor needs the new keyboard overlap.
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self else { return }
+            self.webView.evaluateJavaScript("window.lilacKeyboard && window.lilacKeyboard(0, \(Int(self.view.bounds.height)))", completionHandler: nil)
+        }
+    }
+
     /// The editor lays itself out above the keyboard, so the page itself must never slide.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if scrollView.contentOffset != .zero { scrollView.contentOffset = .zero }
